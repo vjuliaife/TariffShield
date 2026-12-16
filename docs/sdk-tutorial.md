@@ -1,6 +1,6 @@
 # TariffShield SDK Usage Tutorial: The Importer Lifecycle
 
-This tutorial provides a narrative walk-through of the TariffShield SDK. You will learn how to use the SDK to complete a real business flow: from registering an importer to depositing collateral and reserves, simulating a tariff spike, triggering an auto-top-up, and accruing yield.
+This tutorial provides a narrative walk-through of the TariffShield SDK. You will learn how to use the SDK to complete a real business flow: from registering an importer to depositing collateral and reserves, simulating a tariff spike, triggering an auto-top-up, and accruing yield. It then covers the administrative and audit surface — reading contract configuration, transferring the admin role, raising and resolving a collateral dispute, and replaying the on-chain collateral history.
 
 ---
 
@@ -216,7 +216,49 @@ async function simulateTariffSpike(importerId: string, jwtToken: string) {
 }
 ```
 
-### 2. Trigger Auto-Top-Up and Verify
+### 2. Update the Requirement Directly via the SDK
+
+`upload-tariff-csv` is only a convenience wrapper — behind the scenes it calls the platform admin's `setRequiredCollateral`. When you already know the new requirement (or want to skip the backend), call the same method directly:
+
+```typescript
+async function setImporterRequirement(newRequired: bigint) {
+  // The oracle admin signs. The first signer is the primary signer that pays fees,
+  // and its public key is used as the on-chain `caller`.
+  const result = await client.setRequiredCollateral(
+    [adminKeypair],   // signers (pass every key when the update needs multi-sig)
+    importerAddress,  // importer whose requirement is being updated
+    newRequired,      // new required collateral, in stroops
+    undefined,        // priceOracleContract — see below
+    false,            // bypassRateLimit — see below
+    false             // emergency — see below
+  );
+
+  console.log(`✅ Required collateral updated in tx ${result.txHash}`);
+}
+
+setImporterRequirement(7500_0000000n).catch(console.error);
+```
+
+#### Optional parameters
+
+**`priceOracleContract?: string`** — An optional price-oracle contract ID used to fetch the USDC/USD rate for adjusting the new value. When supplied, the contract reads the rate from *that* oracle; when omitted, it falls back to the contract's configured default oracle (if any), otherwise applies `newRequired` 1:1. Pass it to pin a specific feed for the update:
+
+```typescript
+await client.setRequiredCollateral(
+  [adminKeypair],
+  importerAddress,
+  7500_0000000n,
+  "CAS3GD...ORACLE_CONTRACT_ID" // adjust newRequired by this oracle's USDC/USD rate
+);
+```
+
+**`bypassRateLimit?: boolean`** (default `false`) — Requirement updates are normally throttled to **one per 24 hours** per importer. Set this to `true` to skip that cooldown (e.g., a legitimate mid-day correction). It still requires the standard oracle admin key.
+
+**`emergency?: boolean`** (default `false`) — Marks the update as an emergency override. This path must be signed by the **emergency oracle admin** (a different key from the standard oracle admin), also skips the rate limit, and emits an `EmergencyOracleUpdate` event. Reserve it for urgent risk events; ordinary tariff spikes should leave it `false`.
+
+> **72-hour dispute window.** Every successful `setRequiredCollateral` opens a 72-hour window on the importer's account (`account.disputeExpiresAt` is set 72 hours ahead, `account.disputeRaised` is reset, and `account.preDisputeRequired` records the previous value). The importer can then call `raiseDispute()` once, and the platform admin resolves it with `resolveDispute(signer, importer, accept)`. See [Step 7.3](#73-raising-and-resolving-a-dispute) and the [Dispute Resolution guide](./guides/dispute-resolution.md) for the full flow.
+
+### 3. Trigger Auto-Top-Up and Verify
 Once the requirement has increased on-chain, we call `autoTopUp()` to close the collateral gap using the reserve.
 
 ```typescript
@@ -288,3 +330,84 @@ Where:
 *   $R_{\text{apy}}$ is the annualized yield rate (e.g., `0.045` for 4.5% APY).
 *   $\Delta t$ is the elapsed time in seconds since the last accrual.
 *   `31,536,000` is the number of seconds in a 365-day year.
+
+---
+
+## Step 7: Admin Handover, Disputes & Collateral History
+
+Steps 1–6 cover the importer-facing lifecycle. The SDK also exposes the administrative and audit surface of the contract: reading the configured addresses, handing the platform admin role to a new key, contesting (and resolving) an oracle-set collateral change, and replaying the on-chain collateral audit trail.
+
+### 7.1 Inspecting contract configuration
+
+`getAdmin`, `getSurety`, and `getToken` are read-only simulations that return the addresses recorded at `initialize`.
+
+```typescript
+async function printContractConfig() {
+  const [admin, surety, token] = await Promise.all([
+    client.getAdmin(),
+    client.getSurety(),
+    client.getToken(),
+  ]);
+
+  console.log(`Admin:  ${admin}`);
+  console.log(`Surety: ${surety}`);
+  console.log(`Token:  ${token}`);
+}
+
+printContractConfig().catch(console.error);
+```
+
+### 7.2 Transferring the admin role
+
+`transferAdmin` hands the platform admin role to a new address. The current admin signs the handoff; the new admin is effective immediately and an `admin_transferred` event is emitted.
+
+```typescript
+async function handOverAdmin(newAdminAddress: string) {
+  const result = await client.transferAdmin(adminKeypair, newAdminAddress);
+  console.log(`✅ Admin transferred in tx ${result.txHash}`);
+
+  // Confirm the new value on-chain
+  console.log(`Current admin: ${await client.getAdmin()}`);
+}
+
+// handOverAdmin("G...NEW_ADMIN_PUBLIC_KEY");
+```
+
+### 7.3 Raising and resolving a dispute
+
+When `setRequiredCollateral` raises the requirement, it opens a 72-hour window in which the importer can contest the new value. `raiseDispute` is signed by the importer; `resolveDispute` is signed by the platform admin and takes an `accept` flag — `true` keeps the new oracle value, `false` reverts to the pre-dispute value.
+
+```typescript
+async function disputeCollateral() {
+  // 1. Importer contests the new requirement (only while the window is open).
+  const raised = await client.raiseDispute(importerKeypair, importerAddress);
+  console.log(`Dispute raised in tx ${raised.txHash}`);
+
+  // 2. Platform admin upholds the dispute and reverts to the pre-dispute value.
+  const resolved = await client.resolveDispute(adminKeypair, importerAddress, false);
+  console.log(`Dispute resolved in tx ${resolved.txHash}`);
+
+  const account = await client.getAccount(importerAddress);
+  console.log(`Required collateral is now ${account.requiredCollateral} stroops`);
+}
+
+disputeCollateral().catch(console.error);
+```
+
+### 7.4 Reading the collateral history
+
+`getCollateralHistory` returns the rolling on-chain audit trail of `required_collateral` changes — useful for showing an importer exactly when (and to what) their requirement moved.
+
+```typescript
+async function printCollateralHistory() {
+  const history = await client.getCollateralHistory(importerAddress);
+  for (const entry of history) {
+    const at = new Date(Number(entry.timestamp) * 1000).toISOString();
+    console.log(`${at}: required collateral = ${entry.value} stroops`);
+  }
+}
+
+printCollateralHistory().catch(console.error);
+```
+
+See [Dispute Resolution](./guides/dispute-resolution.md) for the full dispute state machine and the common mistakes to avoid when calling `raiseDispute` / `resolveDispute`.

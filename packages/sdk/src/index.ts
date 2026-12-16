@@ -192,6 +192,17 @@ export interface TariffShieldClientOptions {
 
 const DEFAULT_FEE = '1000000'; // 0.1 XLM — generous for Soroban invocations
 
+// Soroban contract IDs are 56-character StrKeys: a 'C' version byte followed by 55 base32 chars.
+const SOROBAN_CONTRACT_ID_PATTERN = /^C[A-Z2-7]{55}$/;
+
+function isValidRpcUrl(value: unknown): value is string {
+  return typeof value === 'string' && (value.startsWith('http://') || value.startsWith('https://'));
+}
+
+function isValidContractId(value: unknown): value is string {
+  return typeof value === 'string' && SOROBAN_CONTRACT_ID_PATTERN.test(value);
+}
+
 /**
  * Wraps the deployed TariffShield Soroban contract.
  *
@@ -208,6 +219,17 @@ export class TariffShieldClient {
   public readonly api?: TariffShieldApiClient;
 
   constructor(opts: TariffShieldClientOptions) {
+    if (opts.rpcUrl !== undefined && !isValidRpcUrl(opts.rpcUrl)) {
+      throw new Error(
+        `Invalid rpcUrl: expected a non-empty string starting with "http://" or "https://", received ${JSON.stringify(opts.rpcUrl)}`
+      );
+    }
+    if (opts.contractId !== undefined && !isValidContractId(opts.contractId)) {
+      throw new Error(
+        `Invalid contractId: expected a 56-character Soroban contract ID (C... strkey), received ${JSON.stringify(opts.contractId)}`
+      );
+    }
+
     if (opts.apiUrl) {
       this.api = new TariffShieldApiClient({
         baseUrl: opts.apiUrl,
