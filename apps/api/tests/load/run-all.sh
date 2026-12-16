@@ -20,6 +20,11 @@ SCRIPTS=(
   "post-auto-top-up.js"
   "post-erasure-request.js"
   "post-accept-tos.js"
+  "get-compliance-dashboard.js"
+  "get-compliance-flags.js"
+  "post-kyc-document.js"
+  "get-admin-oracle-feed.js"
+  "get-admin-oracle-alerts.js"
 )
 
 overall_status=0
