@@ -1224,6 +1224,7 @@ export const openApiSpec = {
         },
         responses: {
           200: { description: 'License status updated' },
+          403: { description: 'Not a platform admin account' },
           404: { description: 'License record not found' },
         },
       },

@@ -13,7 +13,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { pool } from '../db.js';
-import { authMiddleware, type AuthedRequest } from '../auth.js';
+import { authMiddleware, requireRole, type AuthedRequest } from '../auth.js';
 
 export const suretyLicenseRouter = Router();
 suretyLicenseRouter.use(authMiddleware);
@@ -125,43 +125,47 @@ suretyLicenseRouter.get('/status', requireSuretyAdmin, async (req: Request, res:
 });
 
 // ── PUT /surety-license/:id/review ───────────────────────────────────────────
-// Platform admin approves or rejects a submitted license.
-// TODO: add a dedicated platform_admin role; for now any authenticated user may call this
-// endpoint (access is controlled at the network/infra layer in production deployments).
+// Platform admin approves or rejects a submitted license. Gated on the dedicated
+// platform_admin role (#559) so a surety_admin or importer cannot self-approve
+// its own verification or tamper with a competitor's.
 
 const ReviewSchema = z.object({
   action: z.enum(['approve', 'reject']),
   rejectionReason: z.string().max(1000).optional(),
 });
 
-suretyLicenseRouter.put('/:id/review', async (req: Request, res: Response) => {
-  const reviewer = (req as AuthedRequest).user;
-  const parse = ReviewSchema.safeParse(req.body);
-  if (!parse.success) {
-    res.status(400).json({ error: 'invalid input', target: 'body', details: parse.error.issues });
-    return;
-  }
-  const { action, rejectionReason } = parse.data;
-  const newStatus = action === 'approve' ? 'verified' : 'rejected';
+suretyLicenseRouter.put(
+  '/:id/review',
+  requireRole('platform_admin'),
+  async (req: Request, res: Response) => {
+    const reviewer = (req as AuthedRequest).user;
+    const parse = ReviewSchema.safeParse(req.body);
+    if (!parse.success) {
+      res.status(400).json({ error: 'invalid input', target: 'body', details: parse.error.issues });
+      return;
+    }
+    const { action, rejectionReason } = parse.data;
+    const newStatus = action === 'approve' ? 'verified' : 'rejected';
 
-  const r = await pool.query(
-    `UPDATE surety_license_verifications
+    const r = await pool.query(
+      `UPDATE surety_license_verifications
         SET status           = $1,
             reviewed_at      = now(),
             reviewer_id      = $2,
             rejection_reason = $3
       WHERE id = $4
       RETURNING id, status, user_id`,
-    [newStatus, reviewer.id, rejectionReason ?? null, req.params.id]
-  );
+      [newStatus, reviewer.id, rejectionReason ?? null, req.params.id]
+    );
 
-  if (!r.rowCount) {
-    res.status(404).json({ error: 'verification record not found' });
-    return;
+    if (!r.rowCount) {
+      res.status(404).json({ error: 'verification record not found' });
+      return;
+    }
+
+    res.json({ id: r.rows[0]!.id, status: r.rows[0]!.status });
   }
-
-  res.json({ id: r.rows[0]!.id, status: r.rows[0]!.status });
-});
+);
 
 // ── GET /surety-license (admin: list all pending/submitted) ───────────────────
 
