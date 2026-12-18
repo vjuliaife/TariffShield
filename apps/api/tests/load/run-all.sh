@@ -20,6 +20,8 @@ SCRIPTS=(
   "post-auto-top-up.js"
   "post-erasure-request.js"
   "post-accept-tos.js"
+  "get-regulatory-state-report.js"
+  "bond-signatures.js"
 )
 
 overall_status=0
