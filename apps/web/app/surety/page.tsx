@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Nav } from '@/components/Nav';
 import { api, ApiError, type Importer, type ImporterMetrics, stroopsToXlm } from '@/lib/api';
 import { getUser, isAuthenticated } from '@/lib/auth';
@@ -10,6 +10,8 @@ import { NpsTrendWidget } from '@/components/NpsTrendWidget';
 import { ReportTemplateEditor } from '@/components/ReportTemplateEditor';
 import { CoSuretyExposureWidget } from '@/components/CoSuretyExposureWidget';
 import { BrandingEditor } from '@/components/BrandingEditor';
+import { EmptyState } from '@/components/EmptyState';
+import { Skeleton } from '@/components/Skeleton';
 
 export default function SuretyDashboard() {
   const router = useRouter();
@@ -19,12 +21,32 @@ export default function SuretyDashboard() {
   const [metricsError, setMetricsError] = useState(false);
   const [signupUrl, setSignupUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [shortfallOnly, setShortfallOnly] = useState(false);
+  const [sort, setSort] = useState<'name' | 'bond'>('name');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setSignupUrl(`${window.location.origin}/signup`);
     }
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim().toLowerCase()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (debouncedSearch) params.set('q', debouncedSearch); else params.delete('q');
+    if (shortfallOnly) params.set('shortfall', '1'); else params.delete('shortfall');
+    if (sort !== 'name') params.set('sort', sort); else params.delete('sort');
+    const query = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+  }, [debouncedSearch, shortfallOnly, sort]);
 
   const handleCopy = async () => {
     try {
@@ -67,6 +89,17 @@ export default function SuretyDashboard() {
       setMetricsError(true);
     }
   }
+
+  const visibleImporters = useMemo(() => {
+    if (!importers) return [];
+    const matches = importers.filter((imp) => {
+      const haystack = `${imp.legalName} ${imp.ein ?? ''} ${imp.bondId} ${imp.stellarAddress}`.toLowerCase();
+      return (!debouncedSearch || haystack.includes(debouncedSearch)) && !shortfallOnly;
+    });
+    return [...matches].sort((a, b) => sort === 'bond' ? String(a.bondId).localeCompare(String(b.bondId)) : a.legalName.localeCompare(b.legalName));
+  }, [importers, debouncedSearch, shortfallOnly, sort]);
+
+  const clearFilters = () => { setSearch(''); setShortfallOnly(false); setSort('name'); };
 
   return (
     <>
@@ -156,58 +189,42 @@ export default function SuretyDashboard() {
         <div className="mt-8">
           {importers === null ? (
             <div className="divide-y divide-border rounded-lg border border-border bg-card animate-pulse">
-              {[...Array(3)].map((_, i) => (
+              {[...Array(8)].map((_, i) => (
                 <div key={i} className="flex items-center justify-between gap-4 px-4 py-4">
                   <div className="min-w-0 flex-1 space-y-2">
-                    <div className="h-4 w-40 rounded bg-border" />
-                    <div className="h-3 w-56 rounded bg-border" />
-                    <div className="h-3 w-72 rounded bg-border" />
+                    <Skeleton width="10rem" height="1rem" className="rounded" />
+                    <Skeleton width="14rem" height="0.75rem" className="rounded" />
+                    <Skeleton width="18rem" height="0.75rem" className="rounded" />
                   </div>
-                  <div className="h-4 w-12 rounded bg-border" />
+                  <Skeleton width="3rem" height="1rem" className="rounded" />
                 </div>
               ))}
             </div>
           ) : importers.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border p-10 text-center">
-              <p className="text-sm text-muted">No bonded importers yet.</p>
-              <p className="mt-2 text-xs text-muted">
-                Importers register themselves via the importer dashboard. Share signup link with
-                your book.
-              </p>
-              {signupUrl && (
-                <div className="mt-4 flex items-center justify-center gap-2 max-w-md mx-auto rounded-md border border-border bg-card p-2 text-xs">
+            <EmptyState title="No bonded importers yet" description="Importers register themselves via the importer dashboard. Share the signup link with your book.">
+              {signupUrl ? (
+                <div className="flex items-center gap-2 max-w-md rounded-md border border-border bg-card p-2 text-xs">
                   <span className="truncate font-mono text-muted select-all">{signupUrl}</span>
-                  <button
-                    onClick={handleCopy}
-                    className="shrink-0 rounded bg-accent px-2.5 py-1.5 text-accent-foreground font-semibold hover:opacity-90 transition-opacity"
-                  >
-                    {copied ? 'Copied!' : 'Copy link'}
-                  </button>
+                  <button onClick={handleCopy} className="shrink-0 rounded bg-accent px-2.5 py-1.5 text-accent-foreground font-semibold">{copied ? 'Copied!' : 'Copy link'}</button>
+                </div>
+              ) : null}
+            </EmptyState>
+          ) : (
+            <>
+              <div className="mb-4 rounded-lg border border-border bg-card p-4">
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <label className="flex-1"><span className="sr-only">Search importers</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by name, EIN, bond, or Stellar address" className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-accent focus:outline-none" /></label>
+                  <button type="button" onClick={() => setShowFilters((value) => !value)} className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-background">{showFilters ? 'Hide filters' : 'Filters'}</button>
+                </div>
+                {showFilters ? <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-border pt-3 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={shortfallOnly} onChange={(e) => setShortfallOnly(e.target.checked)} /> Shortfall only</label><label className="flex items-center gap-2">Sort <select value={sort} onChange={(e) => setSort(e.target.value as 'name' | 'bond')} className="rounded border border-border bg-background px-2 py-1"><option value="name">Name</option><option value="bond">Bond ID</option></select></label><button type="button" onClick={clearFilters} className="text-accent hover:underline">Clear all</button></div> : null}
+                {(debouncedSearch || shortfallOnly) ? <div className="mt-3 flex flex-wrap gap-2 text-xs"><span className="rounded-full bg-accent/10 px-2 py-1 text-accent">{debouncedSearch ? `Search: ${debouncedSearch}` : 'Shortfall only'}</span><button type="button" onClick={clearFilters} className="text-muted hover:text-foreground">Clear</button></div> : null}
+              </div>
+              {visibleImporters.length === 0 ? <EmptyState title="No importers match your filters" description="Try a different search or clear the active filters." action={<button type="button" onClick={clearFilters} className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-foreground">Clear filters</button>} /> : (
+                <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                  <table className="w-full min-w-[42rem] text-left text-sm"><thead className="border-b border-border bg-background text-xs uppercase tracking-wide text-muted"><tr><th className="px-4 py-3"><button type="button" onClick={() => setSort('name')} className="hover:text-foreground">Importer ↕</button></th><th className="px-4 py-3"><button type="button" onClick={() => setSort('bond')} className="hover:text-foreground">Bond ID ↕</button></th><th className="px-4 py-3">Contact</th><th className="px-4 py-3" /></tr></thead><tbody className="divide-y divide-border">{visibleImporters.map((imp) => <tr key={imp.id} className="hover:bg-background"><td className="px-4 py-3"><Link href={`/surety/${imp.id}`} onMouseEnter={() => api.prefetchImporter(imp.id)} className="font-medium text-accent hover:underline">{imp.legalName}</Link><p className="text-xs text-muted font-mono break-all">{imp.stellarAddress}</p></td><td className="px-4 py-3 font-mono">{imp.bondId}</td><td className="px-4 py-3 text-muted">{imp.email ?? '—'}</td><td className="px-4 py-3 text-right"><Link href={`/surety/${imp.id}`} className="text-xs text-accent">manage →</Link></td></tr>)}</tbody></table>
                 </div>
               )}
-            </div>
-          ) : (
-            <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-              {importers.map((imp) => (
-                <li key={imp.id}>
-                  <Link
-                    href={`/surety/${imp.id}`}
-                    onMouseEnter={() => api.prefetchImporter(imp.id)}
-                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-background"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium">{imp.legalName}</p>
-                      <p className="text-xs text-muted">
-                        Bond <span className="font-mono">{imp.bondId}</span> · {imp.email}
-                      </p>
-                      <p className="text-xs text-muted font-mono break-all">{imp.stellarAddress}</p>
-                    </div>
-                    <span className="text-xs text-accent">manage →</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+            </>
         </div>
 
         <div className="mt-8 grid gap-4 sm:grid-cols-2">
