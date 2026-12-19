@@ -31,6 +31,8 @@ import { CurrencyDisplaySettings } from '@/components/CurrencyDisplaySettings';
 import { DashboardWidgetLayout } from '@/components/DashboardWidgetLayout';
 import { ImporterSetupPanel } from '@/components/ImporterSetupPanel';
 import { NpsSurvey } from '@/components/NpsSurvey';
+import { ConfirmationModal } from '@/components/ConfirmationModal';
+import { StellarTxWidget } from '@/components/StellarTxWidget';
 import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import { formatConverted } from '@/lib/currency';
 import {
@@ -57,6 +59,7 @@ function ImporterDashboard() {
   const [events, setEvents] = useState<ContractEvent[]>([]);
   const [refreshCount, setRefreshCount] = useState(0);
   const [showTopUpConfirm, setShowTopUpConfirm] = useState(false);
+  const [selectedTx, setSelectedTx] = useState<string | null>(null);
   const displayCurrency = useDisplayCurrency();
 
   const refresh = useCallback(async () => {
@@ -170,7 +173,7 @@ function ImporterDashboard() {
     ),
     yield: <YieldProjectionPanel currentBalanceStroops={onc.collateralBalance} />,
     activity: (
-      <section aria-label="Bond activity">
+      <section id="events" aria-label="Bond activity">
         <BondTimeline events={events} importerId={importer.id} userRole="importer" />
         <div className="mt-8">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
@@ -181,6 +184,7 @@ function ImporterDashboard() {
             importerId={importer.id}
             events={events}
             setEvents={setEvents}
+            onSelectTx={setSelectedTx}
           />
         </div>
       </section>
@@ -365,6 +369,7 @@ function ImporterDashboard() {
           <ComplianceExpirationCalendar importerId={importer.id} />
         </div>
       </main>
+      <StellarTxWidget hash={selectedTx} onClose={() => setSelectedTx(null)} />
 
       {/* #1035: a fixed, non-modal corner card — never overlaps deposit/withdraw
           controls in the page flow above, and stays hidden entirely while an
@@ -790,10 +795,12 @@ function EventLog({
   importerId,
   events,
   setEvents,
+  onSelectTx,
 }: {
   importerId: string;
   events: ContractEvent[];
   setEvents: React.Dispatch<React.SetStateAction<ContractEvent[]>>;
+  onSelectTx: (hash: string) => void;
 }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(true);
@@ -859,7 +866,7 @@ function EventLog({
       ) : (
         <ul className="mt-3 divide-y divide-border rounded-lg border border-border bg-card overflow-hidden">
           {events.map((e) => (
-            <EventLogRow key={e.id} event={e} />
+            <EventLogRow key={e.id} event={e} onSelectTx={onSelectTx} />
           ))}
         </ul>
       )}
@@ -903,7 +910,7 @@ function EventLog({
  * dashboard re-renders (busy state, error banner, form inputs) don't
  * re-render the full event list — only rows whose own event data changed.
  */
-const EventLogRow = memo(function EventLogRow({ event }: { event: ContractEvent }) {
+const EventLogRow = memo(function EventLogRow({ event, onSelectTx }: { event: ContractEvent; onSelectTx: (hash: string) => void }) {
   const amountLabel = useMemo(() => getEventAmountLabel(event), [event]);
   return (
     <li className="px-4 py-3 flex items-center justify-between gap-4">
@@ -913,14 +920,9 @@ const EventLogRow = memo(function EventLogRow({ event }: { event: ContractEvent 
       </div>
       <span className="text-sm font-mono">{amountLabel}</span>
       {event.txUrl ? (
-        <a
-          href={event.txUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs text-accent hover:underline font-mono"
-        >
+        <button type="button" onClick={() => onSelectTx(event.txHash)} className="text-xs text-accent hover:underline font-mono">
           {event.txHash.slice(0, 8)}…
-        </a>
+        </button>
       ) : null}
     </li>
   );
@@ -1062,6 +1064,8 @@ function WithdrawCard({
   const maxXlm = stroopsToXlm(maxStroops);
   const [xlm, setXlm] = useState(maxXlm);
   const [busy, setBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const atMax = xlm === maxXlm;
   async function go() {
     setBusy(true);
@@ -1073,6 +1077,7 @@ function WithdrawCard({
       await onDone();
     } catch (e) {
       setError(formatApiError(e));
+      throw e;
     } finally {
       setBusy(false);
     }
@@ -1100,13 +1105,14 @@ function WithdrawCard({
           Max
         </button>
         <button
-          onClick={go}
+          onClick={() => { if (atMax) { setModalError(null); setConfirmOpen(true); } else void go(); }}
           disabled={busy}
           className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-card disabled:opacity-50"
         >
-          {busy ? '…' : 'Withdraw excess'}
+          {busy ? '…' : atMax ? 'Withdraw all excess' : 'Withdraw excess'}
         </button>
       </div>
+      {confirmOpen ? <ConfirmationModal title="Confirm Full Withdrawal" description={`This removes all excess collateral from ${maxXlm} XLM and cannot be undone.`} confirmLabel="Withdraw all" confirmVariant="danger" error={modalError} onCancel={() => { setConfirmOpen(false); setModalError(null); }} onConfirm={async () => { setModalError(null); try { await go(); setConfirmOpen(false); } catch (e) { setModalError(formatApiError(e).userMessage); } }} /> : null}
     </div>
   );
 }
