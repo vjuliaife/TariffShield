@@ -180,6 +180,27 @@ impl TariffShieldContract {
             .set(&DataKey::OracleThreshold, &2u32);
     }
 
+    /// Seeds the oracle signer set exactly once after initialization.
+    /// The platform admin must provide the initial 3-member signer set before rotations can begin.
+    pub fn initialize_oracle_signers(env: Env, signers: Vec<Address>) {
+        let admin = get_admin(&env);
+        admin.require_auth();
+        if signers.len() != 3 {
+            panic_with_error!(&env, Error::InvalidSignatureSet);
+        }
+        let current: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::OracleSigners)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        if !current.is_empty() {
+            panic_with_error!(&env, Error::AlreadyInitialized);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::OracleSigners, &signers);
+    }
+
     /// Registers a new importer and creates a zero-balance escrow account.
     ///
     /// This function must be authorized by a platform administrator.
@@ -216,7 +237,12 @@ impl TariffShieldContract {
     }
 
     /// Registers a new importer in trial/sandbox mode (#1024).
-    pub fn register_sandbox_importer(env: Env, importer: Address, bond_id: u64, required_collateral: i128) {
+    pub fn register_sandbox_importer(
+        env: Env,
+        importer: Address,
+        bond_id: u64,
+        required_collateral: i128,
+    ) {
         Self::register_importer_internal(env, importer, bond_id, required_collateral, true);
     }
 
@@ -463,6 +489,10 @@ impl TariffShieldContract {
         } else {
             10000
         };
+
+        if oracle_rate <= 0 {
+            panic_with_error!(&env, Error::OracleCallFailed);
+        }
 
         let adjusted_required = if oracle_rate != 10000 {
             (new_required * 10000) / oracle_rate
@@ -1136,7 +1166,10 @@ impl TariffShieldContract {
         admin.require_auth();
 
         // #481 — validate that migrated balances are non-negative and do not exceed realistic bounds
-        if new_account.collateral_balance < 0 || new_account.reserve_balance < 0 || new_account.yield_accrued < 0 {
+        if new_account.collateral_balance < 0
+            || new_account.reserve_balance < 0
+            || new_account.yield_accrued < 0
+        {
             panic_with_error!(&env, Error::InvalidAmount);
         }
 
@@ -1145,7 +1178,11 @@ impl TariffShieldContract {
 
         env.events().publish(
             (symbol_short!("migrat"), importer.clone()),
-            (old_account.bond_id, new_account.bond_id, env.ledger().timestamp()),
+            (
+                old_account.bond_id,
+                new_account.bond_id,
+                env.ledger().timestamp(),
+            ),
         );
     }
 
@@ -1173,33 +1210,6 @@ impl TariffShieldContract {
     /// The `Option<Address>` of the price oracle if set.
     pub fn get_price_oracle(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::PriceOracle)
-    }
-
-    /// Upgrades the contract WASM bytecode.
-    ///
-    /// Must be authorized by the platform admin.
-    ///
-    /// # Parameters
-    /// - `env`: The Soroban execution environment.
-    /// - `new_wasm_hash`: The WASM hash of the new contract code.
-    /// - `new_version`: The version symbol of the new contract code.
-    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>, new_version: Symbol) {
-        let admin = get_admin(&env);
-        admin.require_auth();
-        let old_version = env
-            .storage()
-            .instance()
-            .get::<_, Symbol>(&DataKey::Version)
-            .unwrap_or_else(|| symbol_short!("v0_2_0"));
-        env.deployer()
-            .update_current_contract_wasm(new_wasm_hash.clone());
-        env.storage()
-            .instance()
-            .set(&DataKey::Version, &new_version);
-        env.events().publish(
-            (symbol_short!("upgrade"), new_wasm_hash),
-            (old_version, new_version.clone(), env.ledger().timestamp()),
-        );
     }
 
     /// Returns the current contract version symbol.
@@ -1312,12 +1322,14 @@ fn get_price_oracle_optional(env: &Env) -> Option<Address> {
 
 /// Invokes the external price oracle contract to fetch the current USDC/USD rate.
 fn get_usdc_usd_rate(env: &Env, oracle: &Address) -> i128 {
-    let rate: i128 = env.invoke_contract(
+    match env.try_invoke_contract::<i128, Error>(
         oracle,
         &Symbol::new(env, "get_usdc_usd_rate"),
         soroban_sdk::Vec::new(env),
-    );
-    rate
+    ) {
+        Ok(Ok(rate)) if rate > 0 => rate,
+        _ => panic_with_error!(env, Error::OracleCallFailed),
+    }
 }
 
 /// Returns the required collateral value currently in force (respects active disputes).
