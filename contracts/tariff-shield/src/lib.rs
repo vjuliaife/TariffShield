@@ -46,8 +46,8 @@ pub enum DataKey {
     OracleAdmin,
     /// Emergency oracle administrator address.
     EmergencyOracleAdmin,
-    /// Tracks whether an address has updated.
-    HasUpdated(Address),
+    /// Tracks a bond ID already assigned to an importer.
+    Bond(u64),
     /// Vector of authorized oracle signers.
     OracleSigners,
     /// Threshold of approvals required to update oracle signers.
@@ -151,6 +151,9 @@ impl TariffShieldContract {
         oracle_admin: Address,
         emergency_oracle_admin: Address,
     ) {
+        if admins.is_empty() {
+            panic_with_error!(&env, Error::InvalidSignatureSet);
+        }
         if env.storage().instance().has(&DataKey::Admins) {
             panic_with_error!(&env, Error::AlreadyInitialized);
         }
@@ -216,7 +219,12 @@ impl TariffShieldContract {
     }
 
     /// Registers a new importer in trial/sandbox mode (#1024).
-    pub fn register_sandbox_importer(env: Env, importer: Address, bond_id: u64, required_collateral: i128) {
+    pub fn register_sandbox_importer(
+        env: Env,
+        importer: Address,
+        bond_id: u64,
+        required_collateral: i128,
+    ) {
         Self::register_importer_internal(env, importer, bond_id, required_collateral, true);
     }
 
@@ -233,7 +241,8 @@ impl TariffShieldContract {
             panic_with_error!(&env, Error::InvalidAmount);
         }
         let key = DataKey::Account(importer.clone());
-        if env.storage().persistent().has(&key) {
+        let bond_key = DataKey::Bond(bond_id);
+        if env.storage().persistent().has(&key) || env.storage().persistent().has(&bond_key) {
             panic_with_error!(&env, Error::ImporterAlreadyRegistered);
         }
         let account = Account {
@@ -254,6 +263,7 @@ impl TariffShieldContract {
             is_sandbox,
         };
         env.storage().persistent().set(&key, &account);
+        env.storage().persistent().set(&bond_key, &importer);
         env.events().publish(
             (symbol_short!("registr"), importer.clone()),
             (bond_id, required_collateral),
@@ -1136,7 +1146,10 @@ impl TariffShieldContract {
         admin.require_auth();
 
         // #481 — validate that migrated balances are non-negative and do not exceed realistic bounds
-        if new_account.collateral_balance < 0 || new_account.reserve_balance < 0 || new_account.yield_accrued < 0 {
+        if new_account.collateral_balance < 0
+            || new_account.reserve_balance < 0
+            || new_account.yield_accrued < 0
+        {
             panic_with_error!(&env, Error::InvalidAmount);
         }
 
@@ -1145,7 +1158,11 @@ impl TariffShieldContract {
 
         env.events().publish(
             (symbol_short!("migrat"), importer.clone()),
-            (old_account.bond_id, new_account.bond_id, env.ledger().timestamp()),
+            (
+                old_account.bond_id,
+                new_account.bond_id,
+                env.ledger().timestamp(),
+            ),
         );
     }
 
@@ -1312,12 +1329,14 @@ fn get_price_oracle_optional(env: &Env) -> Option<Address> {
 
 /// Invokes the external price oracle contract to fetch the current USDC/USD rate.
 fn get_usdc_usd_rate(env: &Env, oracle: &Address) -> i128 {
-    let rate: i128 = env.invoke_contract(
+    match env.try_invoke_contract::<i128, Error>(
         oracle,
         &Symbol::new(env, "get_usdc_usd_rate"),
         soroban_sdk::Vec::new(env),
-    );
-    rate
+    ) {
+        Ok(Ok(rate)) if rate > 0 => rate,
+        _ => panic_with_error!(env, Error::OracleCallFailed),
+    }
 }
 
 /// Returns the required collateral value currently in force (respects active disputes).
