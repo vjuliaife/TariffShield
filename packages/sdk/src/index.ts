@@ -16,6 +16,9 @@ import {
   checkCompatibility,
   type ContractVersionRange,
 } from './compatibility.js';
+import { SdkError, toSdkError } from './errors.js';
+
+export * from './errors.js';
 
 export interface TariffShieldAccount {
   bondId: bigint;
@@ -405,7 +408,7 @@ export class TariffShieldClient {
   ): Promise<InvokeResult<null>> {
     const primarySigner = signers[0];
     if (!primarySigner) {
-      throw new Error('At least one signer is required for setRequiredCollateral');
+      throw new SdkError('At least one signer is required for setRequiredCollateral');
     }
     const args = [
       addressToScVal(primarySigner.publicKey()),
@@ -537,6 +540,16 @@ export class TariffShieldClient {
 
   // ----- Internals -----
 
+  /** Prepares a transaction; simulation failures become typed errors (see errors.ts). */
+  private async prepareOrThrow(tx: ReturnType<TransactionBuilder['build']>) {
+    try {
+      return await this.server.prepareTransaction(tx);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw toSdkError(message, err);
+    }
+  }
+
   private async simulate(method: string, args: xdr.ScVal[]): Promise<xdr.ScVal> {
     if (this.compatibilityPromise && method !== 'version') {
       await this.compatibilityPromise;
@@ -555,10 +568,10 @@ export class TariffShieldClient {
       .build();
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
-      throw new Error(`simulate ${method} failed: ${sim.error}`);
+      throw toSdkError(`simulate ${method} failed: ${sim.error}`);
     }
     if (!sim.result?.retval) {
-      throw new Error(`simulate ${method} returned no value`);
+      throw new SdkError(`simulate ${method} returned no value`);
     }
     return sim.result.retval;
   }
@@ -578,13 +591,13 @@ export class TariffShieldClient {
       .setTimeout(this.txTimeoutSeconds)
       .build();
 
-    const prepared = await this.server.prepareTransaction(tx);
+    const prepared = await this.prepareOrThrow(tx);
     for (const signer of signers) {
       prepared.sign(signer);
     }
     const sendResponse = await this.server.sendTransaction(prepared);
     if (sendResponse.status === 'ERROR') {
-      throw new Error(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
+      throw new SdkError(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
     }
     const txHash = sendResponse.hash;
 
@@ -595,7 +608,7 @@ export class TariffShieldClient {
       txResult = await this.server.getTransaction(txHash);
     }
     if (txResult.status !== 'SUCCESS') {
-      throw new Error(`tx ${txHash} status=${txResult.status}`);
+      throw new SdkError(`tx ${txHash} status=${txResult.status}`);
     }
     const retval = txResult.returnValue;
     const parsed = (retval ? scValToNative(retval) : null) as T;
@@ -621,11 +634,11 @@ export class TariffShieldClient {
       .setTimeout(this.txTimeoutSeconds)
       .build();
 
-    const prepared = await this.server.prepareTransaction(tx);
+    const prepared = await this.prepareOrThrow(tx);
     prepared.sign(signer);
     const sendResponse = await this.server.sendTransaction(prepared);
     if (sendResponse.status === 'ERROR') {
-      throw new Error(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
+      throw new SdkError(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
     }
     const txHash = sendResponse.hash;
 
@@ -636,7 +649,7 @@ export class TariffShieldClient {
       txResult = await this.server.getTransaction(txHash);
     }
     if (txResult.status !== 'SUCCESS') {
-      throw new Error(
+      throw new SdkError(
         `tx ${txHash} status=${txResult.status} (${(txResult as { resultXdr?: { toXDR(format: string): string } }).resultXdr?.toXDR('base64') ?? 'no xdr'})`
       );
     }
