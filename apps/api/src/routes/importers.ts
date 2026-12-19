@@ -1305,6 +1305,9 @@ async function evaluateTariffAlerts(
   }
 }
 
+// Must match the contract's `cooldown_seconds` in set_required_collateral.
+const COLLATERAL_UPDATE_COOLDOWN_SECONDS = 86400;
+
 importersRouter.post('/:id/upload-tariff-csv', async (req: Request, res: Response) => {
   const user = (req as AuthedRequest).user;
   const importer = await loadImporterFor(req, String(req.params.id ?? ''));
@@ -1549,7 +1552,22 @@ importersRouter.post('/:id/upload-tariff-csv', async (req: Request, res: Respons
   } catch (err: any) {
     const errMsg = String(err);
     if (errMsg.includes('Error(Contract, #13)') || errMsg.includes('RateLimitExceeded')) {
-      const retryAfter = Math.ceil(Date.now() / 1000) + 86400;
+      // #557: derive the real remaining cooldown from the account's on-chain
+      // collateralLastUpdated timestamp instead of always assuming a full
+      // 24h window is left. Retry-After is a relative delay in seconds, so a
+      // cooldown that expires in 1h reports ~3600, not 86400.
+      let retryAfter = COLLATERAL_UPDATE_COOLDOWN_SECONDS;
+      try {
+        const acct = await contractClient.getAccount(importer.stellar_address);
+        const cooldownEndsAtSeconds =
+          Number(acct.collateralLastUpdated) + COLLATERAL_UPDATE_COOLDOWN_SECONDS;
+        retryAfter = Math.max(0, cooldownEndsAtSeconds - Math.ceil(Date.now() / 1000));
+      } catch (lookupErr) {
+        console.error(
+          '[importers] failed to read collateralLastUpdated for Retry-After:',
+          lookupErr
+        );
+      }
       res.status(429).set('Retry-After', String(retryAfter)).json({
         error: 'rate limit exceeded',
         retryAfter,
