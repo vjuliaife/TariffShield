@@ -898,6 +898,285 @@ fn non_admin_cannot_transfer_admin() {
     client.transfer_admin(&intruder);
 }
 
+// ── Error condition tests for issues #501, #502, #504, #505 ──────────────────
+
+// Issue #501: Error::NotAnAdmin (#8) for register_importer and accrue_yield
+
+#[test]
+#[should_panic]
+fn register_importer_fails_for_non_admin_caller() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let surety = Address::generate(&env);
+    let oracle_admin = Address::generate(&env);
+    let emergency_oracle_admin = Address::generate(&env);
+    let non_admin = Address::generate(&env);
+    let importer = Address::generate(&env);
+    let token_addr = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+
+    // Initialize under mock_all_auths so setup succeeds.
+    env.mock_all_auths();
+    let mut admins = soroban_sdk::Vec::new(&env);
+    admins.push_back(admin.clone());
+    client.initialize(
+        &admins,
+        &surety,
+        &token_addr,
+        &oracle_admin,
+        &emergency_oracle_admin,
+    );
+
+    // Only authorize `non_admin` for the register_importer call.
+    // admin.require_auth() inside register_importer will not be satisfied → panic.
+    env.mock_auths(&[soroban_sdk::testutils::MockAuth {
+        address: &non_admin,
+        invoke: &soroban_sdk::testutils::MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "register_importer",
+            args: soroban_sdk::vec![&env, importer.clone().to_val(), (1u64).to_val(), (100_000_0000000i128).to_val()]
+                .into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    client.register_importer(&importer, &1, &100_000_0000000);
+}
+
+#[test]
+#[should_panic]
+fn accrue_yield_fails_for_non_admin_caller() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let surety = Address::generate(&env);
+    let oracle_admin = Address::generate(&env);
+    let emergency_oracle_admin = Address::generate(&env);
+    let non_admin = Address::generate(&env);
+    let importer = Address::generate(&env);
+    let token_addr = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+
+    // Initialize under mock_all_auths so setup succeeds.
+    env.mock_all_auths();
+    let mut admins = soroban_sdk::Vec::new(&env);
+    admins.push_back(admin.clone());
+    client.initialize(
+        &admins,
+        &surety,
+        &token_addr,
+        &oracle_admin,
+        &emergency_oracle_admin,
+    );
+
+    // Register importer
+    client.register_importer(&importer, &1, &100_000_0000000);
+
+    // Only authorize `non_admin` for the accrue_yield call.
+    // admin.require_auth() inside accrue_yield will not be satisfied → panic.
+    env.mock_auths(&[soroban_sdk::testutils::MockAuth {
+        address: &non_admin,
+        invoke: &soroban_sdk::testutils::MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "accrue_yield",
+            args: soroban_sdk::vec![&env, importer.clone().to_val(), (1_000_0000i128).to_val()]
+                .into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
+
+    client.accrue_yield(&importer, &1_000_0000);
+}
+
+#[test]
+fn accrue_yield_succeeds_for_admin_caller() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client.accrue_yield(&s.importer, &500_0000);
+    assert_eq!(s.client.get_account(&s.importer).yield_accrued, 500_0000);
+}
+
+// Issue #502: Error::ProposalExpired (#10)
+
+#[test]
+#[should_panic(expected = "Error(Contract, #10)")] // ProposalExpired
+fn approve_upgrade_fails_when_proposal_expired() {
+    let s = setup();
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[1; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // Advance ledger sequence past proposal expiry
+    let current_seq = s.env.ledger().sequence();
+    let proposal_expiry = current_seq + 17280; // ~3 days in ledger slots
+    s.env.ledger().with_mut(|li| {
+        li.sequence = proposal_expiry + 1; // Go past expiry
+    });
+
+    s.client.approve_upgrade(&s.admin2, &proposal_id);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #9)")] // ProposalNotFound
+fn proposal_is_removed_after_expiry() {
+    let s = setup();
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[1; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // Advance ledger sequence past proposal expiry
+    let current_seq = s.env.ledger().sequence();
+    let proposal_expiry = current_seq + 17280;
+    s.env.ledger().with_mut(|li| {
+        li.sequence = proposal_expiry + 1;
+    });
+
+    // First call fails with ProposalExpired and removes proposal
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        s.client.approve_upgrade(&s.admin2, &proposal_id);
+    }));
+    // Result should indicate a panic occurred
+    assert!(result.is_err());
+
+    // Ledger sequence is still past expiry, so trying again should give ProposalNotFound
+    s.client.approve_upgrade(&s.admin3, &proposal_id);
+}
+
+#[test]
+fn approve_upgrade_succeeds_just_before_expiry() {
+    let s = setup();
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[1; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // Advance ledger to just before expiry
+    let current_seq = s.env.ledger().sequence();
+    let proposal_expiry = current_seq + 17280;
+    s.env.ledger().with_mut(|li| {
+        li.sequence = proposal_expiry; // At expiry, not past it
+    });
+
+    s.client.approve_upgrade(&s.admin2, &proposal_id);
+}
+
+// Issue #504: Error::UnauthorizedEmergencyOverride (#16)
+
+#[test]
+#[should_panic(expected = "Error(Contract, #16)")] // UnauthorizedEmergencyOverride
+fn set_required_collateral_emergency_fails_for_regular_oracle_admin() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client.set_required_collateral(
+        &s.oracle_admin, // regular oracle_admin trying emergency override
+        &s.importer,
+        &150_000_0000000,
+        &None,
+        &false,
+        &true, // emergency=true
+    );
+}
+
+#[test]
+fn set_required_collateral_emergency_succeeds_for_emergency_admin() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client.set_required_collateral(
+        &s.emergency_oracle_admin,
+        &s.importer,
+        &150_000_0000000,
+        &None,
+        &false,
+        &true, // emergency=true
+    );
+    assert_eq!(
+        s.client.get_account(&s.importer).required_collateral,
+        150_000_0000000
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #16)")] // UnauthorizedEmergencyOverride
+fn set_required_collateral_emergency_fails_for_platform_admin() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client.set_required_collateral(
+        &s.admin1, // platform admin, not emergency admin
+        &s.importer,
+        &150_000_0000000,
+        &None,
+        &false,
+        &true, // emergency=true
+    );
+}
+
+// Issue #505: Error::InvalidSignatureSet (#21)
+
+#[test]
+#[should_panic(expected = "Error(Contract, #21)")] // InvalidSignatureSet
+fn update_oracle_signers_fails_with_wrong_length() {
+    let s = setup();
+    s.env.as_contract(&s.contract_id, || {
+        let current_signers = soroban_sdk::Vec::new(&s.env);
+        s.env
+            .storage()
+            .instance()
+            .set(&DataKey::OracleSigners, &current_signers);
+        s.env
+            .storage()
+            .instance()
+            .set(&DataKey::OracleThreshold, &2u32);
+    });
+
+    let mut new_signers = soroban_sdk::Vec::new(&s.env);
+    new_signers.push_back(Address::generate(&s.env));
+    new_signers.push_back(Address::generate(&s.env));
+    // Only 2 signers, should need 3
+
+    let mut approvals = soroban_sdk::Vec::new(&s.env);
+    approvals.push_back(Address::generate(&s.env));
+
+    s.client.update_oracle_signers(&new_signers, &approvals);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #21)")] // InvalidSignatureSet
+fn update_oracle_signers_fails_with_duplicate_approvals() {
+    let s = setup();
+    s.env.as_contract(&s.contract_id, || {
+        let current_signers = soroban_sdk::Vec::new(&s.env);
+        s.env
+            .storage()
+            .instance()
+            .set(&DataKey::OracleSigners, &current_signers);
+        s.env
+            .storage()
+            .instance()
+            .set(&DataKey::OracleThreshold, &2u32);
+    });
+
+    let mut new_signers = soroban_sdk::Vec::new(&s.env);
+    let signer1 = Address::generate(&s.env);
+    let signer2 = Address::generate(&s.env);
+    let signer3 = Address::generate(&s.env);
+    new_signers.push_back(signer1.clone());
+    new_signers.push_back(signer2.clone());
+    new_signers.push_back(signer3.clone());
+
+    let mut approvals = soroban_sdk::Vec::new(&s.env);
+    approvals.push_back(signer1.clone());
+    approvals.push_back(signer1.clone()); // duplicate
+
+    s.client.update_oracle_signers(&new_signers, &approvals);
+}
+
 fn benchmark_importer_batch(
     count: usize,
     action: impl Fn(&Setup<'_>, &Address),
