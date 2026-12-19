@@ -131,6 +131,8 @@ async function request<T>(
 const importerPrefetchCache = new Map<string, Promise<ImporterDetail>>();
 
 export const api = {
+  logClientError: (b: { message: string; stack?: string; component?: string }) =>
+    request<{ ok: boolean }>('/client-errors', { method: 'POST', body: b }).catch(() => ({ ok: false })),
   signup: (b: {
     email: string;
     password: string;
