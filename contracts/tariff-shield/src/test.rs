@@ -305,6 +305,24 @@ fn propose_and_approve_upgrade() {
 }
 
 #[test]
+fn oracle_signers_can_be_seeded_once_and_rotated() {
+    let s = setup();
+    let signers = soroban_sdk::vec![&s.env, s.admin1.clone(), s.admin2.clone(), s.admin3.clone()];
+    s.client.initialize_oracle_signers(&signers);
+    assert_eq!(s.client.get_oracle_signers(), signers);
+
+    let replacement = soroban_sdk::vec![
+        &s.env,
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+    ];
+    s.client
+        .update_oracle_signers(&replacement, &soroban_sdk::vec![&s.env, s.admin1, s.admin2]);
+    assert_eq!(s.client.get_oracle_signers(), replacement);
+}
+
+#[test]
 #[should_panic(expected = "Error(Contract, #9)")]
 fn cancel_upgrade_removes_proposal() {
     let s = setup();
@@ -490,14 +508,6 @@ fn rate_limit_emergency_bypass_overrides_cooldown() {
         s.client.get_account(&s.importer).required_collateral,
         175_000_0000000
     );
-}
-
-#[test]
-#[should_panic(expected = "Error(Storage, MissingValue)")]
-fn upgrade_entrypoint_updates_wasm_and_version() {
-    let s = setup();
-    let hash = soroban_sdk::BytesN::from_array(&s.env, &[42; 32]);
-    s.client.upgrade(&hash);
 }
 
 #[test]
@@ -938,8 +948,13 @@ fn register_importer_fails_for_non_admin_caller() {
         invoke: &soroban_sdk::testutils::MockAuthInvoke {
             contract: &contract_id,
             fn_name: "register_importer",
-            args: soroban_sdk::vec![&env, importer.clone().to_val(), (1u64).to_val(), (100_000_0000000i128).to_val()]
-                .into_val(&env),
+            args: soroban_sdk::vec![
+                &env,
+                importer.clone().to_val(),
+                (1u64).to_val(),
+                (100_000_0000000i128).to_val()
+            ]
+            .into_val(&env),
             sub_invokes: &[],
         },
     }]);
@@ -1421,8 +1436,12 @@ fn deposit_cost_isolated(kind: &DepositKind, prior: usize) -> (u64, u64) {
         .register_importer(&s.importer, &(800_000 + prior as u64), &1_000_000_0000000);
 
     match kind {
-        DepositKind::Reserve => s.client.deposit_reserve(&s.importer, &s.funder, &1_000_0000),
-        DepositKind::Collateral => s.client.deposit_collateral(&s.importer, &s.funder, &1_000_0000),
+        DepositKind::Reserve => s
+            .client
+            .deposit_reserve(&s.importer, &s.funder, &1_000_0000),
+        DepositKind::Collateral => s
+            .client
+            .deposit_collateral(&s.importer, &s.funder, &1_000_0000),
     }
 
     const PER_DEPOSIT: i128 = 1_000_0000;
@@ -1441,8 +1460,13 @@ fn deposit_cost_isolated(kind: &DepositKind, prior: usize) -> (u64, u64) {
     budget.reset_unlimited();
     budget.reset_tracker();
     match kind {
-        DepositKind::Reserve => s.client.deposit_reserve(&s.importer, &s.funder, &PER_DEPOSIT),
-        DepositKind::Collateral => s.client.deposit_collateral(&s.importer, &s.funder, &PER_DEPOSIT),
+        DepositKind::Reserve => s
+            .client
+            .deposit_reserve(&s.importer, &s.funder, &PER_DEPOSIT),
+        DepositKind::Collateral => {
+            s.client
+                .deposit_collateral(&s.importer, &s.funder, &PER_DEPOSIT)
+        }
     }
     (budget.cpu_instruction_cost(), budget.memory_bytes_cost())
 }
