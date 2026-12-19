@@ -817,6 +817,76 @@ describe('bonds integration — real Postgres insert', () => {
   });
 
   // #607 — POST /bonds/docusign-webhook marks signature completed and stores a document hash
+  it('POST /bonds/docusign-webhook marks declined and voided envelopes without touching completion fields or bond_records', async (t) => {
+    if (!dbAvailable) return t?.skip('Database not available in this environment');
+
+    const bondInsert = await pool.query<{ id: string }>(
+      `INSERT INTO bond_records
+         (importer_id, bond_id, bond_type_code, principal_legal_name, principal_ein,
+          surety_company_name, surety_fein, bond_amount, cbp_minimum_required, effective_date, signature_status)
+       VALUES ($1, $2, '02', 'Integration Test Corp', '12-3456789', 'Test Surety Company', '98-7654321', 500000, 100000, CURRENT_DATE, 'sent')
+       RETURNING id`,
+      [importerId, testBondId + 7]
+    );
+    const bondRecordId = bondInsert.rows[0]!.id;
+
+    const envelopeId = `ENV-DECLINE-VOID-608-${testTag}-${randomUUID().slice(0, 4)}`;
+    await pool.query(
+      `INSERT INTO bond_signatures (bond_record_id, envelope_id, signing_url, status)
+       VALUES ($1, $2, 'https://demo.docusign.net/webhook-608', 'sent')`,
+      [bondRecordId, envelopeId]
+    );
+
+    // 1. declined status updates bond_signatures.status and nothing else that marks completion
+    const declinedPayload = { envelopeId, status: 'declined', event: 'envelope-declined' };
+    const declinedRes = await postWebhook(declinedPayload, Buffer.from(JSON.stringify(declinedPayload)));
+    assert.strictEqual(declinedRes.statusCode, 200, 'declined webhook must return 200');
+    assert.strictEqual((declinedRes.body as any)?.received, true);
+
+    const afterDecline = await pool.query<{
+      status: string;
+      signed_document_hash: string | null;
+      completed_at: Date | null;
+    }>('SELECT status, signed_document_hash, completed_at FROM bond_signatures WHERE envelope_id = $1', [envelopeId]);
+    assert.strictEqual(afterDecline.rows[0]!.status, 'declined', 'status must be updated to declined');
+    assert.strictEqual(afterDecline.rows[0]!.signed_document_hash, null, 'declined must not set signed_document_hash');
+    assert.strictEqual(afterDecline.rows[0]!.completed_at, null, 'declined must not set completed_at');
+
+    const bondAfterDecline = await pool.query<{ signature_status: string }>(
+      'SELECT signature_status FROM bond_records WHERE id = $1',
+      [bondRecordId]
+    );
+    assert.strictEqual(
+      bondAfterDecline.rows[0]!.signature_status,
+      'sent',
+      'declined must leave bond_records.signature_status unchanged'
+    );
+
+    // 2. voided status updates bond_signatures.status and leaves the same fields untouched
+    const voidedPayload = { envelopeId, status: 'voided', event: 'envelope-voided' };
+    const voidedRes = await postWebhook(voidedPayload, Buffer.from(JSON.stringify(voidedPayload)));
+    assert.strictEqual(voidedRes.statusCode, 200, 'voided webhook must return 200');
+
+    const afterVoid = await pool.query<{
+      status: string;
+      signed_document_hash: string | null;
+      completed_at: Date | null;
+    }>('SELECT status, signed_document_hash, completed_at FROM bond_signatures WHERE envelope_id = $1', [envelopeId]);
+    assert.strictEqual(afterVoid.rows[0]!.status, 'voided', 'status must be updated to voided');
+    assert.strictEqual(afterVoid.rows[0]!.signed_document_hash, null, 'voided must not set signed_document_hash');
+    assert.strictEqual(afterVoid.rows[0]!.completed_at, null, 'voided must not set completed_at');
+
+    const bondAfterVoid = await pool.query<{ signature_status: string }>(
+      'SELECT signature_status FROM bond_records WHERE id = $1',
+      [bondRecordId]
+    );
+    assert.strictEqual(
+      bondAfterVoid.rows[0]!.signature_status,
+      'sent',
+      'voided must leave bond_records.signature_status unchanged'
+    );
+  });
+
   it('POST /bonds/docusign-webhook marks signature completed, stores sha256 document hash, and updates bond_records', async (t) => {
     if (!dbAvailable) return t?.skip('Database not available in this environment');
 

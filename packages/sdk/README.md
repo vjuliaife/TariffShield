@@ -39,7 +39,7 @@ const client = new TariffShieldClient({
 Returns the on-chain state for a specific importer.
 
 - **Parameters**: `importerAddress` (Stellar public key)
-- **Returns**: `Promise<Account>`
+- **Returns**: `Promise<TariffShieldAccount>`
 
 ### Write Methods
 
@@ -52,7 +52,7 @@ Permissionlessly moves funds from the reserve to the collateral balance if the i
 - **Parameters**:
   - `signer`: Any valid Stellar Keypair
   - `importerAddress`: Target importer public key
-- **Returns**: `Promise<{ txHash: string, movedStroops: string }>`
+- **Returns**: `Promise<InvokeResult<bigint>>` — `result` is the amount moved, in stroops
 
 #### `clawback(suretySigner: Keypair, importerAddress: string)`
 
@@ -61,26 +61,59 @@ Surety admin action to seize collateral and reserve funds, freezing the account.
 - **Parameters**:
   - `suretySigner`: The authorized surety Keypair
   - `importerAddress`: Target importer public key
-- **Returns**: `Promise<{ txHash: string, clawedStroops: string }>`
+- **Returns**: `Promise<InvokeResult<bigint>>` — `result` is the amount clawed back, in stroops
 
 _(See source for full list of methods including `initialize`, `registerImporter`, `depositCollateral`, `depositReserve`, `setRequiredCollateral`, `withdrawCollateral`, `accrueYield`)_
 
 ## Types
 
 ```typescript
-export interface Account {
-  bond_id: number;
-  collateral_balance: string;
-  required_collateral: string;
-  reserve_balance: string;
-  yield_accrued: string;
-  is_clawbacked: boolean;
+export interface TariffShieldAccount {
+  bondId: bigint;
+  collateralBalance: bigint;
+  requiredCollateral: bigint;
+  reserveBalance: bigint;
+  yieldAccrued: bigint;
+  isClawbacked: boolean;
+  collateralLastUpdated: bigint;
+  disputeExpiresAt: bigint;
+  preDisputeRequired: bigint;
+  disputeRaised: boolean;
+  oracleLastUpdated: bigint;
+}
+
+export interface CollateralHistoryEntry {
+  value: bigint;
+  timestamp: bigint;
+}
+
+export interface InvokeResult<T> {
+  txHash: string;
+  result: T;
+  ledgerSequence: number;
+  applicationOrder: number;
 }
 ```
 
 ## Error Handling
 
-Contract errors are mapped to specific enums (e.g., `Error::AccountFrozen = 7`). The SDK propagates Soroban RPC errors if a transaction fails simulation or is rejected during submission.
+Every error the SDK throws extends `SdkError`. When a simulation failure reports a contract error code, the SDK throws a `ContractError` (or subclass) carrying `code: ContractErrorCode`. Codes match `contracts/tariff-shield/src/errors.rs`, for example `ContractErrorCode.AccountFrozen = 7`, which is thrown as `AccountFrozenError`.
+
+```typescript
+import { AccountFrozenError, SdkError } from '@tariffshield/sdk';
+
+try {
+  await client.clawback(surety, importer);
+} catch (err) {
+  if (err instanceof AccountFrozenError) {
+    // importer is already frozen
+  } else if (err instanceof SdkError) {
+    // other SDK or RPC failure; err.cause holds the underlying error
+  }
+}
+```
+
+Limitation: contract codes are read from simulation output. A transaction that fails after submission is reported as a plain `SdkError`.
 
 ## End-to-End Importer Workflow Example
 
@@ -102,7 +135,7 @@ await client.depositReserve(importer, importer.publicKey(), "1000000000");
 
 // 5. Trigger auto top-up
 const result = await client.autoTopUp(admin, importer.publicKey());
-console.log(`Moved ${result.movedStroops} stroops to collateral in tx ${result.txHash}`);
+console.log(`Moved ${result.result} stroops to collateral in tx ${result.txHash}`);
 ```
 
 ## Smoke Test
