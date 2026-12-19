@@ -16,6 +16,9 @@ import {
   checkCompatibility,
   type ContractVersionRange,
 } from './compatibility.js';
+import { SdkError, toSdkError } from './errors.js';
+
+export * from './errors.js';
 
 export interface TariffShieldAccount {
   bondId: bigint;
@@ -204,6 +207,108 @@ function isValidContractId(value: unknown): value is string {
 }
 
 /**
+ * Raised when the contract's return value does not have the shape the SDK expects. The message names the
+ * method and the field, so a malformed or upgraded contract fails with a clear error instead of a BigInt
+ * coercion TypeError (#548).
+ */
+export class TariffShieldShapeError extends Error {
+  constructor(
+    public readonly method: string,
+    public readonly field: string,
+    detail: string
+  ) {
+    super(`${method}: unexpected response shape at "${field}": ${detail}`);
+    this.name = 'TariffShieldShapeError';
+  }
+}
+
+type RawRecord = Record<string, unknown>;
+
+function describeValue(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+function asRecord(raw: unknown, method: string, field: string): RawRecord {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new TariffShieldShapeError(method, field, `expected an object, got ${describeValue(raw)}`);
+  }
+  return raw as RawRecord;
+}
+
+/**
+ * Reads an integer field. `optional` fields default to 0 when absent; required fields throw when absent or
+ * not an integer. Accepts a bigint, a safe integer, or a decimal string, the forms scValToNative produces.
+ */
+function readInteger(obj: RawRecord, method: string, field: string, optional: boolean): bigint {
+  const value = obj[field];
+  if (value === undefined || value === null) {
+    if (optional) return 0n;
+    throw new TariffShieldShapeError(method, field, 'required field is missing');
+  }
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return BigInt(value);
+  if (typeof value === 'string' && /^-?\d+$/.test(value)) return BigInt(value);
+  throw new TariffShieldShapeError(method, field, `expected an integer, got ${describeValue(value)}`);
+}
+
+/** Reads a boolean field; optional fields default to false when absent. */
+function readBoolean(obj: RawRecord, method: string, field: string, optional: boolean): boolean {
+  const value = obj[field];
+  if (value === undefined || value === null) {
+    if (optional) return false;
+    throw new TariffShieldShapeError(method, field, 'required field is missing');
+  }
+  if (typeof value !== 'boolean') {
+    throw new TariffShieldShapeError(method, field, `expected a boolean, got ${describeValue(value)}`);
+  }
+  return value;
+}
+
+/**
+ * Validates the native form of `get_account` (contract `TariffShieldAccount`). Expected fields:
+ * bond_id, collateral_balance, required_collateral, reserve_balance, yield_accrued, is_clawbacked and
+ * collateral_last_updated are required. dispute_expires_at, pre_dispute_required, dispute_raised and
+ * oracle_last_updated are optional, because older contract builds do not return them (they default to 0 / false).
+ */
+export function parseAccountShape(raw: unknown): TariffShieldAccount {
+  const method = 'get_account';
+  const obj = asRecord(raw, method, '(root)');
+  return {
+    bondId: readInteger(obj, method, 'bond_id', false),
+    collateralBalance: readInteger(obj, method, 'collateral_balance', false),
+    requiredCollateral: readInteger(obj, method, 'required_collateral', false),
+    reserveBalance: readInteger(obj, method, 'reserve_balance', false),
+    yieldAccrued: readInteger(obj, method, 'yield_accrued', false),
+    isClawbacked: readBoolean(obj, method, 'is_clawbacked', false),
+    collateralLastUpdated: readInteger(obj, method, 'collateral_last_updated', false),
+    disputeExpiresAt: readInteger(obj, method, 'dispute_expires_at', true),
+    preDisputeRequired: readInteger(obj, method, 'pre_dispute_required', true),
+    disputeRaised: readBoolean(obj, method, 'dispute_raised', true),
+    oracleLastUpdated: readInteger(obj, method, 'oracle_last_updated', true),
+  };
+}
+
+/**
+ * Validates the native form of `get_collateral_history`: an array of `{ value, timestamp }` records, both
+ * required per entry.
+ */
+export function parseCollateralHistoryShape(raw: unknown): CollateralHistoryEntry[] {
+  const method = 'get_collateral_history';
+  if (!Array.isArray(raw)) {
+    throw new TariffShieldShapeError(method, '(root)', `expected an array, got ${describeValue(raw)}`);
+  }
+  return raw.map((entry, index) => {
+    const obj = asRecord(entry, method, `[${index}]`);
+    return {
+      value: readInteger(obj, method, 'value', false),
+      timestamp: readInteger(obj, method, 'timestamp', false),
+    };
+  });
+}
+
+/**
  * Wraps the deployed TariffShield Soroban contract.
  *
  * Each write method is async and returns the testnet tx hash plus the parsed
@@ -325,7 +430,7 @@ export class TariffShieldClient {
   ): Promise<InvokeResult<null>> {
     const primarySigner = signers[0];
     if (!primarySigner) {
-      throw new Error('At least one signer is required for setRequiredCollateral');
+      throw new SdkError('At least one signer is required for setRequiredCollateral');
     }
     const args = [
       addressToScVal(primarySigner.publicKey()),
@@ -409,30 +514,13 @@ export class TariffShieldClient {
 
   async getAccount(importer: string): Promise<TariffShieldAccount> {
     const raw = await this.simulate('get_account', [addressToScVal(importer)]);
-    const obj = scValToNative(raw) as Record<string, unknown>;
-    return {
-      bondId: BigInt(obj.bond_id as string | number),
-      collateralBalance: BigInt(obj.collateral_balance as string),
-      requiredCollateral: BigInt(obj.required_collateral as string),
-      reserveBalance: BigInt(obj.reserve_balance as string),
-      yieldAccrued: BigInt(obj.yield_accrued as string),
-      isClawbacked: Boolean(obj.is_clawbacked),
-      collateralLastUpdated: BigInt(obj.collateral_last_updated as string | number),
-      disputeExpiresAt: BigInt((obj.dispute_expires_at as string | number) ?? 0),
-      preDisputeRequired: BigInt((obj.pre_dispute_required as string) ?? 0),
-      disputeRaised: Boolean(obj.dispute_raised),
-      oracleLastUpdated: BigInt((obj.oracle_last_updated as string | number) ?? 0),
-    };
+    return parseAccountShape(scValToNative(raw));
   }
 
   // #331 — return the rolling on-chain audit trail of required_collateral changes.
   async getCollateralHistory(importer: string): Promise<CollateralHistoryEntry[]> {
     const raw = await this.simulate('get_collateral_history', [addressToScVal(importer)]);
-    const arr = scValToNative(raw) as Array<Record<string, unknown>>;
-    return arr.map((entry) => ({
-      value: BigInt((entry.value as string | number) ?? 0),
-      timestamp: BigInt((entry.timestamp as string | number) ?? 0),
-    }));
+    return parseCollateralHistoryShape(scValToNative(raw));
   }
 
   async getAdmin(): Promise<string> {
@@ -474,6 +562,16 @@ export class TariffShieldClient {
 
   // ----- Internals -----
 
+  /** Prepares a transaction; simulation failures become typed errors (see errors.ts). */
+  private async prepareOrThrow(tx: ReturnType<TransactionBuilder['build']>) {
+    try {
+      return await this.server.prepareTransaction(tx);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw toSdkError(message, err);
+    }
+  }
+
   private async simulate(method: string, args: xdr.ScVal[]): Promise<xdr.ScVal> {
     if (this.compatibilityPromise && method !== 'version') {
       await this.compatibilityPromise;
@@ -492,10 +590,10 @@ export class TariffShieldClient {
       .build();
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
-      throw new Error(`simulate ${method} failed: ${sim.error}`);
+      throw toSdkError(`simulate ${method} failed: ${sim.error}`);
     }
     if (!sim.result?.retval) {
-      throw new Error(`simulate ${method} returned no value`);
+      throw new SdkError(`simulate ${method} returned no value`);
     }
     return sim.result.retval;
   }
@@ -515,13 +613,13 @@ export class TariffShieldClient {
       .setTimeout(this.txTimeoutSeconds)
       .build();
 
-    const prepared = await this.server.prepareTransaction(tx);
+    const prepared = await this.prepareOrThrow(tx);
     for (const signer of signers) {
       prepared.sign(signer);
     }
     const sendResponse = await this.server.sendTransaction(prepared);
     if (sendResponse.status === 'ERROR') {
-      throw new Error(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
+      throw new SdkError(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
     }
     const txHash = sendResponse.hash;
 
@@ -532,7 +630,7 @@ export class TariffShieldClient {
       txResult = await this.server.getTransaction(txHash);
     }
     if (txResult.status !== 'SUCCESS') {
-      throw new Error(`tx ${txHash} status=${txResult.status}`);
+      throw new SdkError(`tx ${txHash} status=${txResult.status}`);
     }
     const retval = txResult.returnValue;
     const parsed = (retval ? scValToNative(retval) : null) as T;
@@ -558,11 +656,11 @@ export class TariffShieldClient {
       .setTimeout(this.txTimeoutSeconds)
       .build();
 
-    const prepared = await this.server.prepareTransaction(tx);
+    const prepared = await this.prepareOrThrow(tx);
     prepared.sign(signer);
     const sendResponse = await this.server.sendTransaction(prepared);
     if (sendResponse.status === 'ERROR') {
-      throw new Error(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
+      throw new SdkError(`send failed: ${JSON.stringify(sendResponse.errorResult)}`);
     }
     const txHash = sendResponse.hash;
 
@@ -573,7 +671,7 @@ export class TariffShieldClient {
       txResult = await this.server.getTransaction(txHash);
     }
     if (txResult.status !== 'SUCCESS') {
-      throw new Error(
+      throw new SdkError(
         `tx ${txHash} status=${txResult.status} (${(txResult as { resultXdr?: { toXDR(format: string): string } }).resultXdr?.toXDR('base64') ?? 'no xdr'})`
       );
     }

@@ -72,7 +72,7 @@ const server = createServer(app);
 
 let serverUrl: string;
 let suretyToken: string;
-let importerToken: string;
+let _importerToken: string;
 let importerAId: string;
 let importerBId: string;
 let dbAvailable = false;
@@ -161,7 +161,7 @@ describe('admin oracle-feed routes integration (#601, #602)', () => {
     const uA = importerAUser.rows[0]!;
     userIds.push(uA.id);
     const impSession = await createSession(uA.id);
-    importerToken = signToken({
+    _importerToken = signToken({
       id: uA.id,
       email: uA.email,
       role: 'importer',

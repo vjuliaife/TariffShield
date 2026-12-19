@@ -54,48 +54,6 @@ Returns the on-chain state for a specific importer.
 - **Parameters**: `importerAddress` (Stellar public key)
 - **Returns**: `Promise<TariffShieldAccount>`
 
-#### `getCollateralHistory(importerAddress: string)`
-
-Returns the rolling on-chain audit trail of `required_collateral` changes for an importer (#331).
-
-- **Parameters**: `importerAddress` (Stellar public key)
-- **Returns**: `Promise<CollateralHistoryEntry[]>` — each entry is `{ value: bigint, timestamp: bigint }`
-
-#### `getAdmin()`
-
-Returns the current platform admin address.
-
-- **Parameters**: none
-- **Returns**: `Promise<string>` (Stellar public key)
-
-#### `getSurety()`
-
-Returns the configured surety address.
-
-- **Parameters**: none
-- **Returns**: `Promise<string>` (Stellar public key)
-
-#### `getToken()`
-
-Returns the contract ID of the token used for collateral and reserve deposits.
-
-- **Parameters**: none
-- **Returns**: `Promise<string>` (Stellar contract ID)
-
-#### `getOracleSigners()`
-
-Returns the current oracle signer set used for multi-signature required-collateral updates.
-
-- **Parameters**: none
-- **Returns**: `Promise<string[]>` (Stellar public keys)
-
-#### `version()`
-
-Returns the deployed contract version string (also used for automatic compatibility checks on startup).
-
-- **Parameters**: none
-- **Returns**: `Promise<string>`
-
 ### Write Methods
 
 #### `initialize(signer: Keypair, admin: string, surety: string, token: string)`
@@ -135,19 +93,7 @@ Permissionlessly moves funds from the reserve to the collateral balance if the i
 - **Parameters**:
   - `signer`: Any valid Stellar Keypair
   - `importerAddress`: Target importer public key
-- **Returns**: `Promise<InvokeResult<bigint>>` — `result` is the number of stroops moved
-
-#### `withdrawCollateral(signer: Keypair, importerAddress: string, toAddress: string, amount: bigint)`
-
-Withdraws `amount` stroops from the collateral bucket, provided the remaining balance stays at or above `required_collateral`.
-
-- **Returns**: `Promise<InvokeResult<null>>`
-
-#### `accrueYield(signer: Keypair, importerAddress: string, amount: bigint)`
-
-Admin-only: credits `amount` stroops of accrued yield to the importer.
-
-- **Returns**: `Promise<InvokeResult<null>>`
+- **Returns**: `Promise<InvokeResult<bigint>>` — `result` is the amount moved, in stroops
 
 #### `clawback(suretySigner: Keypair, importerAddress: string)`
 
@@ -156,7 +102,7 @@ Surety admin action to seize collateral and reserve funds, freezing the account.
 - **Parameters**:
   - `suretySigner`: The authorized surety Keypair
   - `importerAddress`: Target importer public key
-- **Returns**: `Promise<InvokeResult<bigint>>` — `result` is the number of stroops clawed back
+- **Returns**: `Promise<InvokeResult<bigint>>` — `result` is the amount clawed back, in stroops
 
 #### `transferAdmin(signer: Keypair, newAdminAddress: string)`
 
@@ -203,24 +149,44 @@ export interface TariffShieldAccount {
   yieldAccrued: bigint;
   isClawbacked: boolean;
   collateralLastUpdated: bigint;
-  // #336 — dispute window fields
   disputeExpiresAt: bigint;
   preDisputeRequired: bigint;
   disputeRaised: boolean;
-  // #326 / #331 — oracle update tracking
   oracleLastUpdated: bigint;
 }
 
-// #331 — one entry in the on-chain collateral audit trail
 export interface CollateralHistoryEntry {
   value: bigint;
   timestamp: bigint;
+}
+
+export interface InvokeResult<T> {
+  txHash: string;
+  result: T;
+  ledgerSequence: number;
+  applicationOrder: number;
 }
 ```
 
 ## Error Handling
 
-Contract errors are mapped to specific enums (e.g., `Error::AccountFrozen = 7`). The SDK propagates Soroban RPC errors if a transaction fails simulation or is rejected during submission.
+Every error the SDK throws extends `SdkError`. When a simulation failure reports a contract error code, the SDK throws a `ContractError` (or subclass) carrying `code: ContractErrorCode`. Codes match `contracts/tariff-shield/src/errors.rs`, for example `ContractErrorCode.AccountFrozen = 7`, which is thrown as `AccountFrozenError`.
+
+```typescript
+import { AccountFrozenError, SdkError } from '@tariffshield/sdk';
+
+try {
+  await client.clawback(surety, importer);
+} catch (err) {
+  if (err instanceof AccountFrozenError) {
+    // importer is already frozen
+  } else if (err instanceof SdkError) {
+    // other SDK or RPC failure; err.cause holds the underlying error
+  }
+}
+```
+
+Limitation: contract codes are read from simulation output. A transaction that fails after submission is reported as a plain `SdkError`.
 
 ## End-to-End Importer Workflow Example
 

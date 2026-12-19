@@ -65,11 +65,13 @@ async function createUser(role: string, suffix: string) {
 describe('surety-license and regulatory route regressions', () => {
   let suretyId: string;
   let importerId: string;
+  let platformAdminId: string;
   let verificationId: string;
 
   before(async () => {
     suretyId = await createUser('surety_admin', 'surety');
     importerId = await createUser('importer', 'importer');
+    platformAdminId = await createUser('platform_admin', 'platform');
 
     const verification = await pool.query<{ id: string }>(
       `INSERT INTO surety_license_verifications (user_id, status)
@@ -89,57 +91,104 @@ describe('surety-license and regulatory route regressions', () => {
     await pool.query('DELETE FROM regulatory_report_audit_logs WHERE surety_id = $1', [suretyId]);
     await pool.query('DELETE FROM surety_state_licenses WHERE surety_id = $1', [suretyId]);
     await pool.query('DELETE FROM surety_license_verifications WHERE user_id = $1', [suretyId]);
-    await pool.query('DELETE FROM users WHERE id IN ($1, $2)', [suretyId, importerId]);
+    await pool.query('DELETE FROM users WHERE id IN ($1, $2, $3)', [
+      suretyId,
+      importerId,
+      platformAdminId,
+    ]);
     await pool.end();
   });
 
-  it('#641 documents that an authenticated importer can review a license until platform_admin lands', async () => {
+  it('#559 gates surety license review to the platform_admin role', async () => {
     const { suretyLicenseRouter } = await import('../../routes/surety-license.js');
-    const review = routeHandler(suretyLicenseRouter, '/:id/review', 'put');
-    const { res, captured } = response();
+    // stack[0] is the requireRole('platform_admin') gate, stack[1] the handler.
+    const gate = routeHandler(suretyLicenseRouter, '/:id/review', 'put');
+    const review = routeHandler(suretyLicenseRouter, '/:id/review', 'put', 1);
 
-    await review(
+    // An importer can no longer approve its own (or anyone else's) verification.
+    const asImporter = response();
+    let importerNextCalled = false;
+    await gate(
       {
         params: { id: verificationId },
         body: { action: 'approve' },
         user: { id: importerId, role: 'importer' },
       },
-      res,
-      () => undefined
+      asImporter.res,
+      () => {
+        importerNextCalled = true;
+      }
     );
+    assert.equal(asImporter.captured.statusCode, 403);
+    assert.equal(importerNextCalled, false);
 
-    assert.equal(captured.statusCode, 200);
-    assert.deepEqual(captured.body, { id: verificationId, status: 'verified' });
+    // A surety_admin can no longer self-approve or sabotage a competitor.
+    const asSurety = response();
+    let suretyNextCalled = false;
+    await gate(
+      {
+        params: { id: verificationId },
+        body: { action: 'approve' },
+        user: { id: suretyId, role: 'surety_admin' },
+      },
+      asSurety.res,
+      () => {
+        suretyNextCalled = true;
+      }
+    );
+    assert.equal(asSurety.captured.statusCode, 403);
+    assert.equal(suretyNextCalled, false);
 
-    const rejected = await pool.query(
-      `UPDATE surety_license_verifications SET status = 'submitted' WHERE id = $1 RETURNING id`,
+    // The blocked attempts left the record untouched.
+    const untouched = await pool.query(
+      'SELECT status FROM surety_license_verifications WHERE id = $1',
       [verificationId]
     );
-    assert.equal(rejected.rowCount, 1);
+    assert.equal(untouched.rows[0]!.status, 'submitted');
 
-    const second = response();
+    // platform_admin can approve.
+    const approve = response();
+    await review(
+      {
+        params: { id: verificationId },
+        body: { action: 'approve' },
+        user: { id: platformAdminId, role: 'platform_admin' },
+      },
+      approve.res,
+      () => undefined
+    );
+    assert.equal(approve.captured.statusCode, 200);
+    assert.deepEqual(approve.captured.body, { id: verificationId, status: 'verified' });
+
+    // ...and reject.
+    await pool.query(
+      `UPDATE surety_license_verifications SET status = 'submitted' WHERE id = $1`,
+      [verificationId]
+    );
+    const reject = response();
     await review(
       {
         params: { id: verificationId },
         body: { action: 'reject', rejectionReason: 'integration rejection' },
-        user: { id: importerId, role: 'importer' },
+        user: { id: platformAdminId, role: 'platform_admin' },
       },
-      second.res,
+      reject.res,
       () => undefined
     );
-    assert.equal(second.captured.statusCode, 200);
+    assert.equal(reject.captured.statusCode, 200);
     const row = await pool.query(
       'SELECT status, rejection_reason FROM surety_license_verifications WHERE id = $1',
       [verificationId]
     );
     assert.deepEqual(row.rows[0], { status: 'rejected', rejection_reason: 'integration rejection' });
 
+    // A missing record still 404s for the platform_admin.
     const missing = response();
     await review(
       {
         params: { id: randomUUID() },
         body: { action: 'approve' },
-        user: { id: importerId, role: 'importer' },
+        user: { id: platformAdminId, role: 'platform_admin' },
       },
       missing.res,
       () => undefined

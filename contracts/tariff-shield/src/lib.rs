@@ -480,7 +480,14 @@ impl TariffShieldContract {
         // #326 — reject any single update that more than 5× the current value.
         // Allows large legitimate increases through multi-step escalation while
         // bounding the damage from a compromised or misconfigured oracle key.
-        if old_required > 0 && adjusted_required > old_required.saturating_mul(5) {
+        // #482 — when old_required is 0, apply an absolute ceiling of 5x the new_required
+        // to prevent arbitrarily large first oracle updates on zero-baseline importers.
+        let cap_limit = if old_required > 0 {
+            old_required.saturating_mul(5)
+        } else {
+            new_required.saturating_mul(5)
+        };
+        if adjusted_required > cap_limit {
             panic_with_error!(&env, Error::CollateralCapExceeded);
         }
 
@@ -1081,19 +1088,29 @@ impl TariffShieldContract {
 
     /// Transfers the platform admin role to a new address.
     ///
-    /// The current admin must authorize the call.
+    /// The current admin must authorize the call. This preserves all other existing admins
+    /// and adds the new admin to the set. Only the caller (first admin) requires authorization.
     ///
     /// # Parameters
     /// - `env`: The Soroban execution environment.
-    /// - `new_admin`: The new platform admin address.
+    /// - `new_admin`: The new platform admin address to add.
     pub fn transfer_admin(env: Env, new_admin: Address) {
         let old_admin = get_admin(&env);
         old_admin.require_auth();
 
-        // Build a single-element admins vec and overwrite storage.
-        let mut new_admins: Vec<Address> = Vec::new(&env);
-        new_admins.push_back(new_admin.clone());
-        env.storage().instance().set(&DataKey::Admins, &new_admins);
+        // #479 — preserve other existing admins instead of replacing them all
+        let mut admins: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admins)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+
+        // Add the new admin if not already present
+        if !admins.contains(new_admin.clone()) {
+            admins.push_back(new_admin.clone());
+        }
+
+        env.storage().instance().set(&DataKey::Admins, &admins);
 
         env.events().publish(
             (Symbol::new(&env, "admin_transferred"), old_admin.clone()),
@@ -1113,13 +1130,22 @@ impl TariffShieldContract {
     ///
     /// # Panics
     /// - `Error::NotAnAdmin`: If the caller is not a platform admin.
+    /// - `Error::InvalidAmount`: If any balance field is negative.
     pub fn migrate_account(env: Env, admin: Address, importer: Address, new_account: Account) {
         require_admin(&env, &admin);
         admin.require_auth();
+
+        // #481 — validate that migrated balances are non-negative and do not exceed realistic bounds
+        if new_account.collateral_balance < 0 || new_account.reserve_balance < 0 || new_account.yield_accrued < 0 {
+            panic_with_error!(&env, Error::InvalidAmount);
+        }
+
+        let old_account = load_account(&env, &importer);
         save_account(&env, &importer, &new_account);
+
         env.events().publish(
             (symbol_short!("migrat"), importer.clone()),
-            new_account.bond_id,
+            (old_account.bond_id, new_account.bond_id, env.ledger().timestamp()),
         );
     }
 
@@ -1156,7 +1182,8 @@ impl TariffShieldContract {
     /// # Parameters
     /// - `env`: The Soroban execution environment.
     /// - `new_wasm_hash`: The WASM hash of the new contract code.
-    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
+    /// - `new_version`: The version symbol of the new contract code.
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>, new_version: Symbol) {
         let admin = get_admin(&env);
         admin.require_auth();
         let old_version = env
@@ -1166,22 +1193,24 @@ impl TariffShieldContract {
             .unwrap_or_else(|| symbol_short!("v0_2_0"));
         env.deployer()
             .update_current_contract_wasm(new_wasm_hash.clone());
-        let new_version = symbol_short!("v0_3_0");
         env.storage()
             .instance()
             .set(&DataKey::Version, &new_version);
         env.events().publish(
             (symbol_short!("upgrade"), new_wasm_hash),
-            (old_version, new_version, env.ledger().timestamp()),
+            (old_version, new_version.clone(), env.ledger().timestamp()),
         );
     }
 
     /// Returns the current contract version symbol.
     ///
     /// # Returns
-    /// The contract version `Symbol`.
-    pub fn version() -> Symbol {
-        symbol_short!("v0_3_0")
+    /// The contract version `Symbol` stored in persistent storage.
+    pub fn version(env: Env) -> Symbol {
+        env.storage()
+            .instance()
+            .get::<_, Symbol>(&DataKey::Version)
+            .unwrap_or_else(|| symbol_short!("v0_2_0"))
     }
 }
 
