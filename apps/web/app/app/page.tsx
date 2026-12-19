@@ -31,6 +31,7 @@ import { CurrencyDisplaySettings } from '@/components/CurrencyDisplaySettings';
 import { DashboardWidgetLayout } from '@/components/DashboardWidgetLayout';
 import { ImporterSetupPanel } from '@/components/ImporterSetupPanel';
 import { NpsSurvey } from '@/components/NpsSurvey';
+import { DashboardErrorBoundary } from '@/components/DashboardErrorBoundary';
 import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import { formatConverted } from '@/lib/currency';
 import {
@@ -158,19 +159,19 @@ function ImporterDashboard() {
   const onc = detail.onChainAccount;
 
   const dashboardWidgets = {
-    health: <HealthScore collateral={collateral} required={required} reserve={reserve} />,
+    health: <DashboardErrorBoundary fallbackTitle="Health score failed to load"><HealthScore collateral={collateral} required={required} reserve={reserve} /></DashboardErrorBoundary>,
     balance: (
-      <BalanceSummary
+      <DashboardErrorBoundary fallbackTitle="Stat cards failed to load"><BalanceSummary
         onChainAccount={onc}
         shortfall={shortfall}
         excess={excess}
         utilization={utilization}
         rate={displayCurrency.rate}
-      />
+      /></DashboardErrorBoundary>
     ),
-    yield: <YieldProjectionPanel currentBalanceStroops={onc.collateralBalance} />,
+    yield: <DashboardErrorBoundary fallbackTitle="Chart failed to load"><YieldProjectionPanel currentBalanceStroops={onc.collateralBalance} /></DashboardErrorBoundary>,
     activity: (
-      <section aria-label="Bond activity">
+      <DashboardErrorBoundary fallbackTitle="Event log failed to load"><section aria-label="Bond activity">
         <BondTimeline events={events} importerId={importer.id} userRole="importer" />
         <div className="mt-8">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
@@ -183,7 +184,7 @@ function ImporterDashboard() {
             setEvents={setEvents}
           />
         </div>
-      </section>
+      </section></DashboardErrorBoundary>
     ),
   };
 
@@ -234,7 +235,7 @@ function ImporterDashboard() {
         <ImporterSetupPanel />
 
         {!onc.isClawbacked && (
-          <div id="tariff" className="mt-6 grid gap-4 sm:grid-cols-3">
+          <DashboardErrorBoundary fallbackTitle="Dashboard actions failed to load"><div id="tariff" className="mt-6 grid gap-4 sm:grid-cols-3">
             <ActionCard
               title="Update tariff exposure"
               description="Re-run required collateral from annual duty estimate. Demo computes required = annual_duty × 10% × 50%."
@@ -271,7 +272,7 @@ function ImporterDashboard() {
                 />
               }
             />
-          </div>
+          </div></DashboardErrorBoundary>
         )}
 
         {!onc.isClawbacked && (
@@ -389,6 +390,8 @@ const Stat = memo(function Stat({
   hint,
   accent,
   converted,
+  delta,
+  deltaPeriod = '1d',
 }: {
   label: string;
   value: string;
@@ -396,14 +399,17 @@ const Stat = memo(function Stat({
   accent?: 'success' | 'danger';
   /** Issue #1037 — approximate display-currency equivalent shown alongside the base-token value. */
   converted?: string;
+  delta?: number;
+  deltaPeriod?: '1d' | '7d' | '30d';
 }) {
   const color =
     accent === 'success' ? 'text-success' : accent === 'danger' ? 'text-danger' : 'text-foreground';
   return (
-    <div className="rounded-lg border border-border bg-card p-4">
+    <div className="stat-enter rounded-lg border border-border bg-card p-4">
       <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
       <p className={`mt-1 text-xl font-semibold ${color}`}>{value}</p>
       {converted ? <p className="mt-0.5 text-xs text-muted">≈ {converted}</p> : null}
+      {delta ? <p aria-label={`${delta > 0 ? 'increased' : 'decreased'} by ${Math.abs(delta)} XLM compared to ${deltaPeriod}`} className={`mt-1 text-xs font-medium ${delta > 0 ? 'text-success' : 'text-danger'}`}>{delta > 0 ? '↑ +' : '↓ -'}{Math.abs(delta).toFixed(2)} XLM vs {deltaPeriod}</p> : null}
       {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
     </div>
   );
