@@ -25,6 +25,9 @@ import { BondTimeline } from '@/components/BondTimeline';
 import { ComplianceExpirationCalendar } from '@/components/ComplianceExpirationCalendar';
 import { KycUploadDropzone } from '@/components/KycUploadDropzone';
 import { DashboardSkeleton } from '@/components/DashboardSkeleton';
+import { Skeleton } from '@/components/Skeleton';
+import { EmptyState } from '@/components/EmptyState';
+import { ScenarioModeler } from '@/components/ScenarioModeler';
 import { Spinner } from '@/components/Spinner';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { CurrencyDisplaySettings } from '@/components/CurrencyDisplaySettings';
@@ -57,6 +60,8 @@ function ImporterDashboard() {
   const [events, setEvents] = useState<ContractEvent[]>([]);
   const [refreshCount, setRefreshCount] = useState(0);
   const [showTopUpConfirm, setShowTopUpConfirm] = useState(false);
+  const [showScenarioModeler, setShowScenarioModeler] = useState(false);
+  const [scenarioDepositAmount, setScenarioDepositAmount] = useState<string | null>(null);
   const displayCurrency = useDisplayCurrency();
 
   const refresh = useCallback(async () => {
@@ -141,6 +146,9 @@ function ImporterDashboard() {
     return (
       <>
         <Nav />
+        <div className="max-w-md mx-auto px-6 pt-10">
+          <EmptyState title="Start your importer bond" description="Register an importer to model tariff exposure, manage collateral, and review on-chain activity." />
+        </div>
         <RegisterImporter onCreated={refresh} setError={setError} error={error} />
       </>
     );
@@ -256,6 +264,7 @@ function ImporterDashboard() {
                   bucket="collateral"
                   onDone={refresh}
                   setError={setError}
+                  initialXlm={scenarioDepositAmount ?? undefined}
                 />
               }
             />
@@ -271,6 +280,18 @@ function ImporterDashboard() {
                 />
               }
             />
+          </div>
+        )}
+
+        {!onc.isClawbacked && (
+          <div className="mt-4 rounded-lg border border-border bg-card p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold">What if tariffs increase?</h2>
+                <p className="mt-1 text-xs text-muted">Estimate required collateral at 5% increments before submitting anything.</p>
+              </div>
+              <button type="button" onClick={() => setShowScenarioModeler(true)} className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-background">Open scenario modeler</button>
+            </div>
           </div>
         )}
 
@@ -366,6 +387,19 @@ function ImporterDashboard() {
         </div>
       </main>
 
+      {showScenarioModeler ? (
+        <ScenarioModeler
+          currentRequiredStroops={onc.requiredCollateral}
+          currentCollateralStroops={onc.collateralBalance}
+          onClose={() => setShowScenarioModeler(false)}
+          onDepositShortfall={(amount) => {
+            setScenarioDepositAmount(amount);
+            setShowScenarioModeler(false);
+            document.getElementById('deposit')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+        />
+      ) : null}
+
       {/* #1035: a fixed, non-modal corner card — never overlaps deposit/withdraw
           controls in the page flow above, and stays hidden entirely while an
           action (deposit, withdraw, top-up) is in flight. */}
@@ -389,6 +423,7 @@ const Stat = memo(function Stat({
   hint,
   accent,
   converted,
+  loading = false,
 }: {
   label: string;
   value: string;
@@ -396,15 +431,16 @@ const Stat = memo(function Stat({
   accent?: 'success' | 'danger';
   /** Issue #1037 — approximate display-currency equivalent shown alongside the base-token value. */
   converted?: string;
+  loading?: boolean;
 }) {
   const color =
     accent === 'success' ? 'text-success' : accent === 'danger' ? 'text-danger' : 'text-foreground';
   return (
     <div className="rounded-lg border border-border bg-card p-4">
       <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
-      <p className={`mt-1 text-xl font-semibold ${color}`}>{value}</p>
-      {converted ? <p className="mt-0.5 text-xs text-muted">≈ {converted}</p> : null}
-      {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
+      {loading ? <Skeleton height="1.75rem" className="mt-1 rounded" /> : <p className={`mt-1 text-xl font-semibold ${color}`}>{value}</p>}
+      {loading ? <Skeleton width="6rem" height="0.75rem" className="mt-2 rounded" /> : converted ? <p className="mt-0.5 text-xs text-muted">≈ {converted}</p> : null}
+      {loading ? null : hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
     </div>
   );
 });
@@ -865,7 +901,13 @@ function EventLog({
       )}
 
       {loading ? (
-        <p className="mt-3 text-sm text-muted">Loading events…</p>
+        <ul className="mt-3 space-y-2" aria-label="Loading events">
+          {Array.from({ length: 5 }, (_, index) => (
+            <li key={index} className="rounded-md border border-border bg-card p-3">
+              <Skeleton height="2.5rem" className="rounded" />
+            </li>
+          ))}
+        </ul>
       ) : error ? (
         <div className="mt-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

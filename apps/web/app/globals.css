@@ -62,3 +62,6 @@
 }
 html, body { height: 100%; }
 body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+@keyframes skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.skeleton-shimmer { display: block; background: linear-gradient(90deg, var(--border) 25%, color-mix(in srgb, var(--card) 70%, var(--border)) 50%, var(--border) 75%); background-size: 200% 100%; animation: skeleton-shimmer 1.5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .skeleton-shimmer { animation: none; } }
