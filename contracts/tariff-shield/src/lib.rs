@@ -594,6 +594,7 @@ impl TariffShieldContract {
     ///
     /// This function is permissionless and can be called by anyone. It moves up to the shortfall
     /// amount from `reserve_balance` to `collateral_balance` to meet the `required_collateral`.
+    /// Issue #489: Added require_fresh_collateral check to prevent auto-top-up on stale accounts.
     ///
     /// # Parameters
     /// - `env`: The Soroban execution environment.
@@ -605,6 +606,7 @@ impl TariffShieldContract {
     /// # Panics
     /// - `Error::ImporterNotRegistered`: If the importer is not registered.
     /// - `Error::AccountFrozen`: If the importer's account has been clawed back.
+    /// - `Error::StaleOracleError`: If collateral data is stale (> 365 days since last update, Issue #489).
     ///
     /// # Example
     /// ```bash
@@ -619,6 +621,8 @@ impl TariffShieldContract {
     pub fn auto_top_up(env: Env, importer: Address) -> i128 {
         let mut acct = load_account(&env, &importer);
         require_active(&env, &acct);
+        // Issue #489: Enforce staleness check since auto_top_up moves real funds
+        require_fresh_collateral(&env, &importer, &acct);
         // #336 — during an active dispute use the pre-dispute value so auto-top-up
         // does not force the importer to fund the disputed (higher) requirement.
         let effective_required = effective_required(&acct);
@@ -788,6 +792,9 @@ impl TariffShieldContract {
         if total == 0 {
             acct.is_clawbacked = true;
             save_account(&env, &importer, &acct);
+            // Issue #490: Publish clawback event even on zero-balance path
+            env.events()
+                .publish((symbol_short!("clawback"), importer.clone()), 0i128);
             return 0;
         }
         let token_addr = get_token(&env);
@@ -841,6 +848,7 @@ impl TariffShieldContract {
     /// Resolves an open importer dispute.
     ///
     /// Must be authorized by a platform administrator.
+    /// Issue #491: Added require_active check consistent with raise_dispute.
     ///
     /// # Parameters
     /// - `env`: The Soroban execution environment.
@@ -850,10 +858,13 @@ impl TariffShieldContract {
     /// # Panics
     /// - `Error::NotAnAdmin`: If the caller is not a platform admin.
     /// - `Error::NoActiveDispute`: If no active dispute exists for the importer.
+    /// - `Error::AccountFrozen`: If the importer's account is clawed back (Issue #491).
     pub fn resolve_dispute(env: Env, importer: Address, accept: bool) {
         let admin = get_admin(&env);
         admin.require_auth();
         let mut acct = load_account(&env, &importer);
+        // Issue #491: Add require_active check consistent with raise_dispute
+        require_active(&env, &acct);
         if !acct.dispute_raised {
             panic_with_error!(&env, Error::NoActiveDispute);
         }
@@ -1067,6 +1078,8 @@ impl TariffShieldContract {
     /// Rotates the oracle admin address.
     ///
     /// Must be authorized by a platform administrator.
+    /// Issue #488: Removed incoming admin signature requirement to match transfer_admin pattern
+    /// and prevent lockout scenarios.
     ///
     /// # Parameters
     /// - `env`: The Soroban execution environment.
@@ -1078,7 +1091,8 @@ impl TariffShieldContract {
     pub fn rotate_oracle_admin(env: Env, caller: Address, new_oracle_admin: Address) {
         require_admin(&env, &caller);
         caller.require_auth();
-        new_oracle_admin.require_auth();
+        // Issue #488: Removed new_oracle_admin.require_auth() to match transfer_admin's
+        // single-signer pattern and prevent operational hazards during key rotations
         env.storage()
             .instance()
             .set(&DataKey::OracleAdmin, &new_oracle_admin);
