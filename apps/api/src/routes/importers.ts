@@ -231,7 +231,41 @@ importersRouter.get('/', async (req: Request, res: Response) => {
       [user.id]
     );
   }
-  res.json({ importers: r.rows });
+
+  const rows = r.rows as Array<{ id: string; legal_name: string; bond_id: number | string; stellar_address: string; created_at: string; email?: string }>;
+  const importers = await Promise.all(rows.map(async (row) => {
+    try {
+      const onChain = await contractClient.getAccount(row.stellar_address);
+      return {
+        id: row.id,
+        legalName: row.legal_name,
+        bondId: Number(row.bond_id),
+        stellarAddress: row.stellar_address,
+        createdAt: row.created_at,
+        email: row.email,
+        onChainAccount: {
+          bondId: onChain.bondId.toString(),
+          collateralBalance: onChain.collateralBalance.toString(),
+          requiredCollateral: onChain.requiredCollateral.toString(),
+          reserveBalance: onChain.reserveBalance.toString(),
+          yieldAccrued: onChain.yieldAccrued.toString(),
+          isClawbacked: onChain.isClawbacked,
+        },
+      };
+    } catch {
+      return {
+        id: row.id,
+        legalName: row.legal_name,
+        bondId: Number(row.bond_id),
+        stellarAddress: row.stellar_address,
+        createdAt: row.created_at,
+        email: row.email,
+        onChainAccount: null,
+      };
+    }
+  }));
+
+  res.json({ importers });
 });
 
 
