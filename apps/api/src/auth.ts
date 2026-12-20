@@ -205,13 +205,17 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
   }
 
   // Session-based JWT authentication
-  if (!authHeader?.startsWith('Bearer ')) {
+  let bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (!bearer && typeof req.query.token === 'string' && req.query.token) {
+    bearer = req.query.token;
+  }
+  if (!bearer) {
     res.status(401).json({ error: 'missing bearer token' });
     return;
   }
   let payload: AuthPayload;
   try {
-    payload = jwt.verify(authHeader.slice(7), env.JWT_SECRET) as AuthPayload;
+    payload = jwt.verify(bearer, env.JWT_SECRET) as AuthPayload;
   } catch {
     res.status(401).json({ error: 'invalid token' });
     return;
