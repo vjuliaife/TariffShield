@@ -1325,13 +1325,17 @@ fn get_price_oracle_optional(env: &Env) -> Option<Address> {
 }
 
 /// Invokes the external price oracle contract to fetch the current USDC/USD rate.
+/// Issue #496: Wraps the oracle call with error handling to prevent panics from propagating.
 fn get_usdc_usd_rate(env: &Env, oracle: &Address) -> i128 {
-    let rate: i128 = env.invoke_contract(
+    let result: Result<i128, _> = env.try_invoke_contract(
         oracle,
         &Symbol::new(env, "get_usdc_usd_rate"),
         soroban_sdk::Vec::new(env),
     );
-    rate
+    match result {
+        Ok(rate) => rate,
+        Err(_) => panic_with_error!(env, Error::OracleCallFailed),
+    }
 }
 
 /// Returns the required collateral value currently in force (respects active disputes).

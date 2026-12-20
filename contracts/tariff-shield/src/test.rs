@@ -1177,6 +1177,192 @@ fn update_oracle_signers_fails_with_duplicate_approvals() {
     s.client.update_oracle_signers(&new_signers, &approvals);
 }
 
+// ── Issue #496: OracleCallFailed (#14) ────────────────────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Contract, #14)")] // OracleCallFailed
+fn set_required_collateral_fails_when_oracle_call_fails() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    
+    // Use a non-existent or non-oracle contract address
+    let fake_oracle = Address::generate(&s.env);
+    
+    s.client.set_required_collateral(
+        &s.oracle_admin,
+        &s.importer,
+        &150_000_0000000,
+        &Some(fake_oracle), // This will fail when invoked
+        &false,
+        &false,
+    );
+}
+
+// ── Issue #497: NotInitialized (#1) ───────────────────────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")] // NotInitialized
+fn get_admin_fails_on_uninitialized_contract() {
+    let env = Env::default();
+    env.mock_all_auths();
+    
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+    
+    // Contract not initialized, so get_admin should fail
+    client.get_admin();
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")] // NotInitialized
+fn get_surety_fails_on_uninitialized_contract() {
+    let env = Env::default();
+    env.mock_all_auths();
+    
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+    
+    // Contract not initialized, so get_surety should fail
+    client.get_surety();
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")] // NotInitialized
+fn get_token_fails_on_uninitialized_contract() {
+    let env = Env::default();
+    env.mock_all_auths();
+    
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+    
+    // Contract not initialized, so get_token should fail
+    client.get_token();
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")] // NotInitialized
+fn get_oracle_admin_fails_on_uninitialized_contract() {
+    let env = Env::default();
+    env.mock_all_auths();
+    
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+    
+    // Contract not initialized, so get_oracle_admin should fail
+    client.get_oracle_admin();
+}
+
+// ── Issue #498: ImporterNotRegistered (#3) ────────────────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // ImporterNotRegistered
+fn deposit_collateral_fails_on_unregistered_importer() {
+    let s = setup();
+    let unregistered = Address::generate(&s.env);
+    
+    s.client
+        .deposit_collateral(&unregistered, &s.funder, &10_000_0000000);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // ImporterNotRegistered
+fn deposit_reserve_fails_on_unregistered_importer() {
+    let s = setup();
+    let unregistered = Address::generate(&s.env);
+    
+    s.client
+        .deposit_reserve(&unregistered, &s.funder, &10_000_0000000);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // ImporterNotRegistered
+fn withdraw_collateral_fails_on_unregistered_importer() {
+    let s = setup();
+    let unregistered = Address::generate(&s.env);
+    
+    s.client
+        .withdraw_collateral(&unregistered, &s.funder, &10_000_0000000);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // ImporterNotRegistered
+fn auto_top_up_fails_on_unregistered_importer() {
+    let s = setup();
+    let unregistered = Address::generate(&s.env);
+    
+    s.client.auto_top_up(&unregistered);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // ImporterNotRegistered
+fn set_required_collateral_fails_on_unregistered_importer() {
+    let s = setup();
+    let unregistered = Address::generate(&s.env);
+    
+    s.client.set_required_collateral(
+        &s.oracle_admin,
+        &unregistered,
+        &150_000_0000000,
+        &None,
+        &false,
+        &false,
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #3)")] // ImporterNotRegistered
+fn get_account_fails_on_unregistered_importer() {
+    let s = setup();
+    let unregistered = Address::generate(&s.env);
+    
+    s.client.get_account(&unregistered);
+}
+
+// ── Issue #499: ImporterAlreadyRegistered (#4) ────────────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")] // ImporterAlreadyRegistered
+fn register_importer_fails_on_duplicate_registration() {
+    let s = setup();
+    
+    // Register once
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    
+    // Try to register again - should fail
+    s.client
+        .register_importer(&s.importer, &2, &150_000_0000000);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")] // ImporterAlreadyRegistered
+fn register_sandbox_importer_fails_on_duplicate_registration() {
+    let s = setup();
+    
+    // Register once as sandbox
+    s.client
+        .register_sandbox_importer(&s.importer, &1, &100_000_0000000);
+    
+    // Try to register again - should fail
+    s.client
+        .register_sandbox_importer(&s.importer, &2, &150_000_0000000);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")] // ImporterAlreadyRegistered
+fn register_sandbox_after_regular_fails() {
+    let s = setup();
+    
+    // Register as regular importer
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    
+    // Try to register as sandbox - should fail
+    s.client
+        .register_sandbox_importer(&s.importer, &2, &150_000_0000000);
+}
+
 fn benchmark_importer_batch(
     count: usize,
     action: impl Fn(&Setup<'_>, &Address),
