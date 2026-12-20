@@ -11,6 +11,8 @@ import { PortfolioSummary } from '@/components/PortfolioSummary';
 import { ReportTemplateEditor } from '@/components/ReportTemplateEditor';
 import { CoSuretyExposureWidget } from '@/components/CoSuretyExposureWidget';
 import { BrandingEditor } from '@/components/BrandingEditor';
+import { ConfirmationModal } from '@/components/ConfirmationModal';
+import { useToast } from '@/components/ToastProvider';
 
 export default function SuretyDashboard() {
   const router = useRouter();
@@ -21,6 +23,10 @@ export default function SuretyDashboard() {
   const [metricsError, setMetricsError] = useState(false);
   const [signupUrl, setSignupUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmTopUp, setConfirmTopUp] = useState(false);
+  const [bulkEvents, setBulkEvents] = useState<Array<Importer & { event: string; createdAt: string }>>([]);
+  const toast = useToast();
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -80,6 +86,26 @@ export default function SuretyDashboard() {
       console.error('failed to load dashboard stats', e);
       setMetricsError(true);
     }
+  }
+
+  const visible = importers ?? [];
+  const allSelected = visible.length > 0 && visible.every((imp) => selected.has(imp.id));
+  const toggle = (id: string) => setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const selectAll = () => setSelected(allSelected ? new Set() : new Set(visible.map((imp) => imp.id)));
+  async function topUpAll() {
+    const results = await Promise.allSettled([...selected].map((id) => api.autoTopUp(id)));
+    const ok = results.filter((result) => result.status === 'fulfilled').length;
+    toast.success('Bulk top-up complete', `${ok}/${results.length} importers succeeded.`);
+    setConfirmTopUp(false); setSelected(new Set());
+  }
+  async function exportEvents() {
+    const rows = await Promise.all([...selected].map(async (id) => { const importer = visible.find((item) => item.id === id)!; const page = await api.getImporterEventsCursor(id, null, 50); return page.data.map((event) => [importer.id, event.kind, event.amount ?? '', event.txHash, event.createdAt].join(',')); }));
+    const csv = ['importer_id,kind,amount,tx_hash,created_at', ...rows.flat()].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); const link = document.createElement('a'); link.href = url; link.download = 'tariffshield-events.csv'; link.click(); URL.revokeObjectURL(url); toast.success('Events exported', `${selected.size} importers included.`);
+  }
+  async function viewEvents() {
+    const rows = await Promise.all([...selected].map(async (id) => { const importer = visible.find((item) => item.id === id)!; const page = await api.getImporterEventsCursor(id, null, 50); return page.data.map((event) => ({ ...importer, event: `${event.kind} · ${event.txHash.slice(0, 8)}…`, createdAt: event.createdAt })); }));
+    setBulkEvents(rows.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   }
 
   return (
@@ -203,10 +229,12 @@ export default function SuretyDashboard() {
               )}
             </div>
           ) : (
+            <div>
+            <div className="mb-2 flex items-center gap-2 text-sm"><input type="checkbox" aria-label="Select all importers" checked={allSelected} onChange={selectAll} /><span>Select all visible importers</span></div>
             <ul className="divide-y divide-border rounded-lg border border-border bg-card">
               {importers.map((imp) => (
                 <li key={imp.id}>
-                  <Link
+                  <div className="flex items-center gap-3 px-4 py-3 hover:bg-background"><input type="checkbox" aria-label={`Select ${imp.legalName}`} checked={selected.has(imp.id)} onChange={() => toggle(imp.id)} /><Link
                     href={`/surety/${imp.id}`}
                     onMouseEnter={() => api.prefetchImporter(imp.id)}
                     className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-background"
@@ -219,10 +247,11 @@ export default function SuretyDashboard() {
                       <p className="text-xs text-muted font-mono break-all">{imp.stellarAddress}</p>
                     </div>
                     <span className="text-xs text-accent">manage →</span>
-                  </Link>
+                  </Link></div>
                 </li>
               ))}
             </ul>
+            </div>
           )}
         </div>
 
@@ -233,6 +262,9 @@ export default function SuretyDashboard() {
         </div>
         <CoSuretyExposureWidget />
       </main>
+      {selected.size > 0 ? <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-3 shadow-xl"><span className="mr-2 text-sm font-medium">{selected.size} selected</span><button type="button" onClick={() => setConfirmTopUp(true)} className="rounded bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground">Top-Up All</button><button type="button" onClick={() => void exportEvents()} className="rounded border border-border px-3 py-1.5 text-sm">Export Events</button><button type="button" onClick={() => void viewEvents()} className="rounded border border-border px-3 py-1.5 text-sm">View All Events</button><button type="button" onClick={() => setSelected(new Set())} className="text-sm text-muted hover:text-foreground">Clear</button></div> : null}
+      {confirmTopUp ? <ConfirmationModal title="Confirm Top-Up All" description={`Attempt auto-top-up for ${selected.size} selected importers.`} confirmLabel="Top-Up All" onCancel={() => setConfirmTopUp(false)} onConfirm={topUpAll} /> : null}
+      {bulkEvents.length > 0 ? <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"><div className="max-h-[80vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-border bg-card p-5"><div className="flex justify-between"><h2 className="font-semibold">Combined event timeline</h2><button type="button" onClick={() => setBulkEvents([])} className="text-muted">×</button></div><ul className="mt-4 divide-y divide-border">{bulkEvents.map((event, index) => <li key={`${event.id}-${index}`} className="py-2 text-sm"><span className="font-medium">{event.legalName}</span> · {event.event}<span className="ml-2 text-xs text-muted">{new Date(event.createdAt).toLocaleString()}</span></li>)}</ul></div></div> : null}
     </>
   );
 }
