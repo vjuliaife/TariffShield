@@ -43,6 +43,7 @@ import {
 } from '@/lib/api';
 import { getUser, isAuthenticated } from '@/lib/auth';
 import { formatApiError, type FormattedError } from '@/lib/error-formatter';
+import { useToast } from '@/components/ToastProvider';
 import { getEventAmountLabel } from '@/lib/event-helpers';
 import { useYieldProjection } from '@/lib/workers/useYieldProjection';
 import type { YieldProjectionResponse } from '@/lib/workers/yieldWorker.types';
@@ -50,6 +51,7 @@ import * as Sentry from '@sentry/nextjs';
 
 function ImporterDashboard() {
   const router = useRouter();
+  const { toast } = useToast();
   const [importer, setImporter] = useState<Importer | null>(null);
   const [detail, setDetail] = useState<ImporterDetail | null>(null);
   const [error, setError] = useState<FormattedError | string | null>(null);
@@ -79,24 +81,27 @@ function ImporterDashboard() {
   }, []);
 
   const action = useCallback(
-    async (name: string, fn: () => Promise<unknown>) => {
+    async (name: string, fn: () => Promise<unknown>, successMessage?: string) => {
       setBusy(name);
       setError(null);
       try {
         await fn();
         await refresh();
+        if (successMessage) toast.success(successMessage);
       } catch (e) {
-        setError(formatApiError(e));
+        const formatted = formatApiError(e);
+        setError(formatted);
+        toast.error('Action failed', formatted.userMessage);
       } finally {
         setBusy(null);
       }
     },
-    [refresh]
+    [refresh, toast]
   );
 
   const handleTopUp = useCallback(() => {
     if (!importer) return;
-    return action('topup', () => api.autoTopUp(importer.id));
+    return action('topup', () => api.autoTopUp(importer.id), 'Reserve top-up completed');
   }, [action, importer]);
 
   useEffect(() => {
@@ -960,6 +965,7 @@ function TariffForm({
 }) {
   const [duty, setDuty] = useState('5000000');
   const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
 
   // Mirror of the server-side / documented formula: required = annual_duty × 10% × 50%,
   // scaled to stroops (1 XLM = 1e7). Recomputed live as the duty input changes so the
@@ -984,8 +990,11 @@ function TariffForm({
         filename: 'manual-entry.csv',
       });
       await onDone();
+      toast.success('Tariff exposure updated');
     } catch (e) {
-      setError(formatApiError(e));
+      const fe = formatApiError(e);
+      setError(fe);
+      toast.error('Tariff update failed', fe.userMessage);
     } finally {
       setBusy(false);
     }
@@ -1062,6 +1071,7 @@ function WithdrawCard({
   const maxXlm = stroopsToXlm(maxStroops);
   const [xlm, setXlm] = useState(maxXlm);
   const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
   const atMax = xlm === maxXlm;
   async function go() {
     setBusy(true);
@@ -1071,8 +1081,11 @@ function WithdrawCard({
         amountStroops: BigInt(Math.round(Number(xlm) * 1e7)).toString(),
       });
       await onDone();
+      toast.success('Withdrawal submitted');
     } catch (e) {
-      setError(formatApiError(e));
+      const fe = formatApiError(e);
+      setError(fe);
+      toast.error('Withdrawal failed', fe.userMessage);
     } finally {
       setBusy(false);
     }
@@ -1127,6 +1140,7 @@ function RegisterImporter({
     annualDutyEstimate?: string;
   }>({});
   const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
 
   function validate(): boolean {
     const errs: { legalName?: string; ein?: string; annualDutyEstimate?: string } = {};
@@ -1166,8 +1180,11 @@ function RegisterImporter({
         initialRequiredCollateral: stroops.toString(),
       });
       await onCreated();
+      toast.success('Importer registered');
     } catch (e) {
-      setError(formatApiError(e));
+      const fe = formatApiError(e);
+      setError(fe);
+      toast.error('Registration failed', fe.userMessage);
     } finally {
       setBusy(false);
     }

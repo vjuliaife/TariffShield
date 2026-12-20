@@ -345,8 +345,87 @@ authRouter.post('/refresh', async (req: Request, res: Response) => {
   res.json({ token: accessToken, refreshToken: newRefreshToken });
 });
 
-authRouter.get('/me', sessionLimiter, authMiddleware, (req: Request, res: Response) => {
-  res.json({ user: (req as AuthedRequest).user });
+authRouter.get('/me', sessionLimiter, authMiddleware, async (req: Request, res: Response) => {
+  const user = (req as AuthedRequest).user;
+  const r = await pool.query('SELECT id, email, role FROM users WHERE id = $1', [user.id]);
+  const row = r.rows[0];
+  res.json({
+    user: {
+      id: user.id,
+      email: row?.email ?? user.email,
+      role: user.role,
+    },
+  });
+});
+
+const UpdateProfileSchema = z.object({
+  fullName: z.string().trim().max(200).optional(),
+  companyName: z.string().trim().max(200).optional(),
+  email: z.string().email().toLowerCase().optional(),
+});
+
+authRouter.patch('/profile', sessionLimiter, authMiddleware, async (req: Request, res: Response) => {
+  const user = (req as AuthedRequest).user;
+  const parse = UpdateProfileSchema.safeParse(req.body);
+  if (!parse.success) {
+    res.status(400).json({ error: 'invalid input', details: parse.error.issues });
+    return;
+  }
+  const { email } = parse.data;
+  try {
+    const r = await pool.query(
+      `UPDATE users SET email = COALESCE($2, email) WHERE id = $1 RETURNING id, email, role`,
+      [user.id, email ?? null]
+    );
+    const row = r.rows[0]!;
+    res.json({
+      user: { id: row.id, email: row.email, role: row.role },
+      profile: { fullName: parse.data.fullName ?? '', companyName: parse.data.companyName ?? '' },
+    });
+  } catch (err) {
+    const e = err as { code?: string };
+    if (e.code === '23505') {
+      res.status(409).json({ error: 'email already in use' });
+      return;
+    }
+    throw err;
+  }
+});
+
+const ChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z.string().min(12),
+});
+
+authRouter.post('/change-password', sessionLimiter, authMiddleware, async (req: Request, res: Response) => {
+  const user = (req as AuthedRequest).user;
+  const parse = ChangePasswordSchema.safeParse(req.body);
+  if (!parse.success) {
+    res.status(400).json({ error: 'invalid input', details: parse.error.issues });
+    return;
+  }
+  const { currentPassword, newPassword } = parse.data;
+  const strong = /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword) && /\d/.test(newPassword) && /[^A-Za-z0-9]/.test(newPassword);
+  if (!strong) {
+    res.status(400).json({ error: 'new password does not meet strength requirements' });
+    return;
+  }
+  const r = await pool.query('SELECT password_hash FROM users WHERE id = $1', [user.id]);
+  if (!r.rowCount) {
+    res.status(404).json({ error: 'user not found' });
+    return;
+  }
+  const ok = await verifyPassword(currentPassword, r.rows[0]!.password_hash);
+  if (!ok) {
+    res.status(401).json({ error: 'current password is incorrect' });
+    return;
+  }
+  const hash = await hashPassword(newPassword);
+  await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, user.id]);
+  if (user.sessionId) {
+    await revokeSession(user.sessionId);
+  }
+  res.json({ success: true });
 });
 
 // ── #308 — SAML 2.0 SSO for surety_admin accounts ────────────────────────────
