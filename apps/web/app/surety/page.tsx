@@ -55,16 +55,18 @@ export default function SuretyDashboard() {
     try {
       const r = await api.listImporters();
       setImporters(r.importers);
-      const loaded = await Promise.all(
-        r.importers.map(async (imp) => {
-          try {
-            return await api.getImporter(imp.id);
-          } catch {
-            return null;
-          }
-        })
-      );
-      setDetails(loaded.filter((d): d is ImporterDetail => d !== null));
+      const loaded = (r.importers as Array<Importer & { onChainAccount?: ImporterDetail['onChainAccount'] | null }>).map((imp) => ({
+        importer: imp,
+        onChainAccount: imp.onChainAccount || {
+          bondId: String(imp.bondId),
+          collateralBalance: '0',
+          requiredCollateral: '0',
+          reserveBalance: '0',
+          yieldAccrued: '0',
+          isClawbacked: false,
+        },
+      })) as ImporterDetail[];
+      setDetails(loaded);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     }
