@@ -48,7 +48,6 @@ import { getEventAmountLabel } from '@/lib/event-helpers';
 import { useYieldProjection } from '@/lib/workers/useYieldProjection';
 import type { YieldProjectionResponse } from '@/lib/workers/yieldWorker.types';
 import * as Sentry from '@sentry/nextjs';
-import { useLiveEvents } from '@/lib/useLiveEvents';
 
 function ImporterDashboard() {
   const router = useRouter();
@@ -79,33 +78,6 @@ function ImporterDashboard() {
       setError(formatApiError(e));
     }
   }, []);
-
-  const { connected: liveConnected, reconnecting: liveReconnecting, retryCount: liveRetryCount } = useLiveEvents((evt) => {
-    if (!importer) return;
-    if (evt.type === 'poll') {
-      void refresh();
-      return;
-    }
-    if (evt.importerId && evt.importerId !== importer.id) return;
-    if (evt.account) {
-      setDetail((prev) => prev ? ({
-        ...prev,
-        onChainAccount: {
-          ...prev.onChainAccount,
-          requiredCollateral: evt.account?.requiredCollateral ?? prev.onChainAccount.requiredCollateral,
-          collateralBalance: evt.account?.collateralBalance ?? prev.onChainAccount.collateralBalance,
-          reserveBalance: evt.account?.reserveBalance ?? prev.onChainAccount.reserveBalance,
-          yieldAccrued: evt.account?.yieldAccrued ?? prev.onChainAccount.yieldAccrued,
-        },
-      }) : prev);
-    }
-    if (evt.event) {
-      setEvents((prev) => {
-        if (prev.some((e) => e.id === evt.event!.id)) return prev;
-        return [evt.event as ContractEvent, ...prev];
-      });
-    }
-  });
 
   const action = useCallback(
     async (name: string, fn: () => Promise<unknown>, successMessage?: string) => {
@@ -225,13 +197,7 @@ function ImporterDashboard() {
       <main className="max-w-5xl mx-auto px-6 py-10">
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div>
-            <div className="flex items-center gap-2">
-              <p className="text-xs uppercase tracking-wide text-muted">Customs Bond</p>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
-                <span className={`h-2 w-2 rounded-full ${liveConnected ? 'bg-[var(--success)] animate-pulse' : liveReconnecting ? 'bg-[var(--warning,#d97706)]' : 'bg-[var(--muted)]'}`} aria-hidden="true" />
-                {liveConnected ? 'Live' : liveReconnecting ? `Reconnecting${liveRetryCount ? ` (${liveRetryCount})` : ''}` : 'Offline'}
-              </span>
-            </div>
+            <p className="text-xs uppercase tracking-wide text-muted">Customs Bond</p>
             <h1 className="text-2xl font-semibold tracking-tight">{importer.legalName}</h1>
             <p className="mt-1 text-sm text-muted">
               Bond ID <span className="font-mono">{importer.bondId}</span>
@@ -255,12 +221,6 @@ function ImporterDashboard() {
             </a>
           ) : null}
         </div>
-
-        {liveReconnecting ? (
-          <div className="mt-4 rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-4 py-3 text-sm text-[var(--accent)]">
-            Live updates reconnecting… falling back to 30-second polling{liveRetryCount ? ` (retry ${liveRetryCount})` : ''}.
-          </div>
-        ) : null}
 
         {onc.isClawbacked ? (
           <div className="mt-6 rounded-lg border border-danger bg-danger/10 px-4 py-3 text-sm text-danger">
