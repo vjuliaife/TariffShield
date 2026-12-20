@@ -50,11 +50,6 @@ export default function SettingsPage() {
       router.replace('/login');
       return;
     }
-    const u = getUser();
-    if (u?.role !== 'importer') {
-      router.replace(u?.role === 'surety_admin' ? '/surety' : '/login');
-      return;
-    }
     void loadProfile();
     void loadNotifications();
     // eslint-disable-next-line react-hooks/exhaustive-deps
