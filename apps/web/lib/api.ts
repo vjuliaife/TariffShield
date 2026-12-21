@@ -291,6 +291,76 @@ export const api = {
         referred_email: string;
       }[];
     }>('/importer-experience/referrals/report'),
+
+  getProfile: () =>
+    request<{ user: { id: string; email: string; role: string; fullName?: string | null; companyName?: string | null } }>(
+      '/auth/me'
+    ),
+  updateProfile: (b: { fullName?: string; email?: string; companyName?: string }) =>
+    request<{ user: AuthUser; profile?: { fullName?: string; companyName?: string } }>(
+      '/auth/profile',
+      { method: 'PATCH', body: b }
+    ),
+  getNotificationPreferences: () =>
+    request<{
+      preferences: Array<{
+        eventType: string;
+        channel: string;
+        enabled: boolean;
+        locked: boolean;
+      }>;
+    }>('/notifications/preferences'),
+  updateNotificationPreferences: (
+    preferences: Array<{ eventType: string; channel: string; enabled: boolean }>
+  ) =>
+    request<{
+      preferences: Array<{
+        eventType: string;
+        channel: string;
+        enabled: boolean;
+        locked: boolean;
+      }>;
+    }>('/notifications/preferences', { method: 'PUT', body: { preferences } }),
+  getNotifications: (cursor?: string | null, limit = 20) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (cursor) params.set('cursor', cursor);
+    return request<{
+      notifications: Array<{
+        id: string;
+        kind: string;
+        message: string;
+        readAt: string | null;
+        createdAt: string;
+      }>;
+      nextCursor: string | null;
+    }>(`/notifications?${params.toString()}`);
+  },
+  getUnreadNotificationCount: () =>
+    request<{ unreadCount: number }>('/notifications/unread-count'),
+  markNotificationRead: (id: string) =>
+    request<{ notification: { id: string; readAt: string | null } }>(`/notifications/${id}/read`, {
+      method: 'PATCH',
+    }),
+  markNotificationsRead: () =>
+    request<{ updated: number }>('/notifications/read-all', { method: 'POST' }),
+  changePassword: (b: { currentPassword: string; newPassword: string }) =>
+    request<{ success: boolean }>('/auth/change-password', { method: 'POST', body: b }),
+  initiate2FA: () =>
+    request<{ secret: string; otpauthUrl: string; qrCodeDataUrl?: string; recoveryCodes?: string[] }>(
+      '/auth/mfa/setup',
+      { method: 'POST' }
+    ),
+  verify2FA: (b: { token: string }) =>
+    request<{ success: boolean; recoveryCodes?: string[] }>('/auth/mfa/enable', {
+      method: 'POST',
+      body: { code: b.token },
+    }),
+  disable2FA: (b: { token: string; password?: string }) =>
+    request<{ success: boolean }>('/auth/mfa/disable', {
+      method: 'POST',
+      body: { code: b.token, password: b.password },
+    }),
+  get2FAStatus: () => request<{ mfaEnabled: boolean }>('/auth/mfa/status'),
   coSureties: (importerId: string) =>
     request<{
       participants: { id: string; name: string; reference: string; participationBps: number }[];

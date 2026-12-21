@@ -44,6 +44,37 @@ const NotificationsQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(20),
 });
 
+// GET /notifications/stream — lightweight SSE for notification updates.
+notificationsRouter.get('/stream', async (req: Request, res: Response) => {
+  const user = (req as AuthedRequest).user;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  let closed = false;
+  req.on('close', () => { closed = true; });
+
+  const send = async () => {
+    if (closed) return;
+    try {
+      const r = await pool.query(
+        'SELECT count(*)::int AS unread_count FROM notifications WHERE user_id = $1 AND read_at IS NULL',
+        [user.id]
+      );
+      const unreadCount = r.rows[0]?.unread_count ?? 0;
+      res.write(`event: unread_count\n`);
+      res.write(`data: ${JSON.stringify({ type: 'notifications.unread_count', unreadCount })}\n\n`);
+    } catch {
+      // ignore transient errors
+    }
+  };
+
+  await send();
+  const timer = setInterval(send, 15000);
+  req.on('close', () => clearInterval(timer));
+});
+
 // GET /notifications — paginated, for the authenticated user, most recent first.
 notificationsRouter.get('/', async (req: Request, res: Response) => {
   const user = (req as AuthedRequest).user;
@@ -109,6 +140,17 @@ notificationsRouter.get('/unread-count', async (req: Request, res: Response) => 
   );
 
   res.json({ unreadCount: Number(r.rows[0]!.count) });
+});
+
+// POST /notifications/read-all — mark all notifications read for the authenticated user.
+notificationsRouter.post('/read-all', async (req: Request, res: Response) => {
+  const user = (req as AuthedRequest).user;
+  const r = await pool.query(
+    `UPDATE notifications SET read_at = COALESCE(read_at, now())
+     WHERE user_id = $1 AND read_at IS NULL`,
+    [user.id]
+  );
+  res.json({ updated: r.rowCount ?? 0 });
 });
 
 // PATCH /notifications/:id/read — mark one notification read (owner or surety_admin).

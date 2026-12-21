@@ -5,7 +5,7 @@ import { NOTIFICATION_KINDS, type NotificationKind } from '../constants/notifica
 // NOTIFICATION_KINDS value (bond approvals, SLA breaches, etc.) is not yet
 // wired into the preference center and always sends, same as before this
 // feature existed.
-export const NOTIFICATION_EVENT_TYPES = ['top_up', 'clawback', 'dispute', 'kyc'] as const;
+export const NOTIFICATION_EVENT_TYPES = ['top_up', 'clawback', 'dispute', 'kyc', 'shortfall_warning', 'clawback_events', 'deposit_confirmations', 'yield_accrual'] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
 export const NOTIFICATION_CHANNELS = ['email', 'sms', 'in_app'] as const;
@@ -16,7 +16,7 @@ export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 // disabled"). clawback and kyc are the two categories this product
 // treats as regulator-facing/compliance events; top_up and dispute remain
 // fully optional.
-const CRITICAL_EVENT_TYPES: ReadonlySet<NotificationEventType> = new Set(['clawback', 'kyc']);
+const CRITICAL_EVENT_TYPES: ReadonlySet<NotificationEventType> = new Set(['clawback', 'kyc', 'clawback_events', 'shortfall_warning']);
 
 const KIND_TO_EVENT_TYPE: Partial<Record<NotificationKind, NotificationEventType>> = {
   [NOTIFICATION_KINDS.KYC_REJECTED]: 'kyc',

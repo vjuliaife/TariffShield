@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Nav } from '@/components/Nav';
-import { api, ApiError, type Importer, type ImporterMetrics, stroopsToXlm } from '@/lib/api';
+import { api, ApiError, type Importer, type ImporterDetail, type ImporterMetrics, stroopsToXlm } from '@/lib/api';
 import { getUser, isAuthenticated } from '@/lib/auth';
 import { NpsTrendWidget } from '@/components/NpsTrendWidget';
+import { PortfolioSummary } from '@/components/PortfolioSummary';
 import { ReportTemplateEditor } from '@/components/ReportTemplateEditor';
 import { CoSuretyExposureWidget } from '@/components/CoSuretyExposureWidget';
 import { BrandingEditor } from '@/components/BrandingEditor';
@@ -16,6 +17,7 @@ import { Skeleton } from '@/components/Skeleton';
 export default function SuretyDashboard() {
   const router = useRouter();
   const [importers, setImporters] = useState<Importer[] | null>(null);
+  const [details, setDetails] = useState<ImporterDetail[]>([]);
   const [metrics, setMetrics] = useState<ImporterMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [metricsError, setMetricsError] = useState(false);
@@ -75,6 +77,18 @@ export default function SuretyDashboard() {
     try {
       const r = await api.listImporters();
       setImporters(r.importers);
+      const loaded = (r.importers as Array<Importer & { onChainAccount?: ImporterDetail['onChainAccount'] | null }>).map((imp) => ({
+        importer: imp,
+        onChainAccount: imp.onChainAccount || {
+          bondId: String(imp.bondId),
+          collateralBalance: '0',
+          requiredCollateral: '0',
+          reserveBalance: '0',
+          yieldAccrued: '0',
+          isClawbacked: false,
+        },
+      })) as ImporterDetail[];
+      setDetails(loaded);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     }
@@ -154,12 +168,14 @@ export default function SuretyDashboard() {
           </div>
         </div>
 
+        {importers ? <PortfolioSummary details={details} /> : null}
+
         {importers === null ? (
           <div className="mt-6 grid gap-4 sm:grid-cols-4 animate-pulse">
             {[...Array(4)].map((_, i) => (
-              <div key={i} className="rounded-lg border border-border bg-card p-4">
-                <div className="h-3 w-20 rounded bg-border" />
-                <div className="mt-2 h-6 w-24 rounded bg-border" />
+              <div key={i} className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-4">
+                <div className="h-3 w-20 rounded bg-[var(--border)]" />
+                <div className="mt-2 h-6 w-24 rounded bg-[var(--border)]" />
               </div>
             ))}
           </div>
@@ -174,7 +190,7 @@ export default function SuretyDashboard() {
             <MetricTile label="Compliance rate" value={`${metrics.complianceRate}%`} />
           </div>
         ) : metricsError ? (
-          <p className="mt-6 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning">
+          <p className="mt-6 rounded-md border border-[var(--warning)]/30 bg-[var(--warning)]/10 px-3 py-2 text-sm text-[var(--warning)]">
             Metrics unavailable. Portfolio totals couldn&apos;t be loaded — the importer list below
             is unaffected.
           </p>

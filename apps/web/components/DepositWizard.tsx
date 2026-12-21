@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { formatApiError, type FormattedError } from '@/lib/error-formatter';
 import { buildDepositRequest } from '@/lib/deposit-request';
 import { DepositWizardTour, useDepositWizardTour } from './DepositWizardTour';
+import { useToast } from '@/components/ToastProvider';
 
 type Step = 'amount' | 'preview' | 'confirm' | 'receipt';
 
@@ -28,6 +29,7 @@ export function DepositWizard({
   const [txHash, setTxHash] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const tour = useDepositWizardTour();
+  const { toast } = useToast();
 
   useEffect(() => {
     if (initialXlm) setXlm(initialXlm);
@@ -53,9 +55,12 @@ export function DepositWizard({
       const result = await api.deposit(importerId, buildDepositRequest(xlm, bucket));
       setTxHash(result.txHash);
       setStep('receipt');
+      toast.success('Deposit confirmed', `${xlm} XLM deposited to ${bucketLabel.toLowerCase()}.`);
       await onDone();
     } catch (e) {
-      setError(formatApiError(e));
+      const fe = formatApiError(e);
+      setError(fe);
+      toast.error('Deposit failed', fe.userMessage);
       setBusy(false);
     }
   }
