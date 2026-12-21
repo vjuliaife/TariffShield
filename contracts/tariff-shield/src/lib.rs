@@ -216,7 +216,12 @@ impl TariffShieldContract {
     }
 
     /// Registers a new importer in trial/sandbox mode (#1024).
-    pub fn register_sandbox_importer(env: Env, importer: Address, bond_id: u64, required_collateral: i128) {
+    pub fn register_sandbox_importer(
+        env: Env,
+        importer: Address,
+        bond_id: u64,
+        required_collateral: i128,
+    ) {
         Self::register_importer_internal(env, importer, bond_id, required_collateral, true);
     }
 
@@ -538,12 +543,20 @@ impl TariffShieldContract {
     /// - `approvals`: A vector of addresses that approve this update.
     ///
     /// # Panics
-    /// - `Error::InvalidSignatureSet`: If `new_signers` length is not 3, or if duplicate addresses exist in `approvals`.
+    /// - `Error::InvalidSignatureSet`: If `new_signers` length is not 3, if duplicate addresses exist in `new_signers`, or if duplicate addresses exist in `approvals`.
     /// - `Error::InsufficientSignatures`: If the number of valid signatures is less than the threshold.
     /// - `Error::NotInitialized`: If the contract is not initialized.
     pub fn update_oracle_signers(env: Env, new_signers: Vec<Address>, approvals: Vec<Address>) {
         if new_signers.len() != 3 {
             panic_with_error!(&env, Error::InvalidSignatureSet);
+        }
+        // Issue #494: Check for duplicates in new_signers
+        let mut new_signers_seen = Vec::new(&env);
+        for signer in new_signers.iter() {
+            if new_signers_seen.contains(signer.clone()) {
+                panic_with_error!(&env, Error::InvalidSignatureSet);
+            }
+            new_signers_seen.push_back(signer.clone());
         }
         let oracle_signers: Vec<Address> = env
             .storage()
@@ -939,8 +952,8 @@ impl TariffShieldContract {
 
     /// Approves a proposed contract WASM code upgrade.
     ///
-    /// Must be authorized by a platform administrator. Once 2 approvals are collected,
-    /// the contract WASM is immediately upgraded.
+    /// Must be authorized by a platform administrator. Once the required number of approvals
+    /// (min(2, admin_count)) are collected, the contract WASM is immediately upgraded.
     ///
     /// # Parameters
     /// - `env`: The Soroban execution environment.
@@ -950,7 +963,7 @@ impl TariffShieldContract {
     /// # Panics
     /// - `Error::NotAnAdmin`: If the caller is not a platform admin.
     /// - `Error::ProposalNotFound`: If the proposal does not exist.
-    /// - `Error::ProposalExpired`: If the proposal has expired.
+    /// - `Error::ProposalExpired`: If the proposal has expired (at or past expiry_ledger).
     /// - `Error::AlreadyVoted`: If the caller has already approved this proposal.
     pub fn approve_upgrade(env: Env, caller: Address, proposal_id: u64) {
         require_admin(&env, &caller);
@@ -963,7 +976,8 @@ impl TariffShieldContract {
             .get(&key)
             .unwrap_or_else(|| panic_with_error!(&env, Error::ProposalNotFound));
 
-        if env.ledger().sequence() > proposal.expiry_ledger {
+        // Issue #492: Use >= to make expiry_ledger itself expired (inclusive boundary)
+        if env.ledger().sequence() >= proposal.expiry_ledger {
             env.storage().persistent().remove(&key);
             panic_with_error!(&env, Error::ProposalExpired);
         }
@@ -974,7 +988,15 @@ impl TariffShieldContract {
 
         proposal.approvals.push_back(caller);
 
-        if proposal.approvals.len() >= 2 {
+        // Issue #493: Use configurable threshold = min(2, admin_count)
+        let admins: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admins)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::NotInitialized));
+        let required_approvals = if admins.len() < 2 { admins.len() } else { 2 };
+
+        if proposal.approvals.len() >= required_approvals {
             env.deployer()
                 .update_current_contract_wasm(proposal.new_wasm_hash);
             env.storage().persistent().remove(&key);
@@ -1150,7 +1172,10 @@ impl TariffShieldContract {
         admin.require_auth();
 
         // #481 — validate that migrated balances are non-negative and do not exceed realistic bounds
-        if new_account.collateral_balance < 0 || new_account.reserve_balance < 0 || new_account.yield_accrued < 0 {
+        if new_account.collateral_balance < 0
+            || new_account.reserve_balance < 0
+            || new_account.yield_accrued < 0
+        {
             panic_with_error!(&env, Error::InvalidAmount);
         }
 
@@ -1159,23 +1184,32 @@ impl TariffShieldContract {
 
         env.events().publish(
             (symbol_short!("migrat"), importer.clone()),
-            (old_account.bond_id, new_account.bond_id, env.ledger().timestamp()),
+            (
+                old_account.bond_id,
+                new_account.bond_id,
+                env.ledger().timestamp(),
+            ),
         );
     }
 
     /// Sets the price oracle contract address.
     ///
     /// Must be authorized by the platform admin.
+    /// Issue #495: Pass Option::None to clear/unset the oracle.
     ///
     /// # Parameters
     /// - `env`: The Soroban execution environment.
-    /// - `oracle`: The Stellar address of the price oracle.
-    pub fn set_price_oracle(env: Env, oracle: Address) {
+    /// - `oracle`: The Stellar address of the price oracle (or Option::None to clear).
+    pub fn set_price_oracle(env: Env, oracle: Option<Address>) {
         let admin = get_admin(&env);
         admin.require_auth();
-        env.storage().instance().set(&DataKey::PriceOracle, &oracle);
-        env.events()
-            .publish((symbol_short!("oracle"), oracle.clone()), ());
+        if let Some(addr) = oracle.clone() {
+            env.storage().instance().set(&DataKey::PriceOracle, &addr);
+            env.events().publish((symbol_short!("oracle"), addr), ());
+        } else {
+            env.storage().instance().remove(&DataKey::PriceOracle);
+            env.events().publish((symbol_short!("oraclclr"),), ());
+        }
     }
 
     /// Returns the optional price oracle contract address.
