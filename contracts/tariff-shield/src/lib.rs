@@ -46,8 +46,8 @@ pub enum DataKey {
     OracleAdmin,
     /// Emergency oracle administrator address.
     EmergencyOracleAdmin,
-    /// Tracks whether an address has updated.
-    HasUpdated(Address),
+    /// Tracks a bond ID already assigned to an importer.
+    Bond(u64),
     /// Vector of authorized oracle signers.
     OracleSigners,
     /// Threshold of approvals required to update oracle signers.
@@ -151,6 +151,9 @@ impl TariffShieldContract {
         oracle_admin: Address,
         emergency_oracle_admin: Address,
     ) {
+        if admins.is_empty() {
+            panic_with_error!(&env, Error::InvalidSignatureSet);
+        }
         if env.storage().instance().has(&DataKey::Admins) {
             panic_with_error!(&env, Error::AlreadyInitialized);
         }
@@ -259,7 +262,8 @@ impl TariffShieldContract {
             panic_with_error!(&env, Error::InvalidAmount);
         }
         let key = DataKey::Account(importer.clone());
-        if env.storage().persistent().has(&key) {
+        let bond_key = DataKey::Bond(bond_id);
+        if env.storage().persistent().has(&key) || env.storage().persistent().has(&bond_key) {
             panic_with_error!(&env, Error::ImporterAlreadyRegistered);
         }
         let account = Account {
@@ -280,6 +284,7 @@ impl TariffShieldContract {
             is_sandbox,
         };
         env.storage().persistent().set(&key, &account);
+        env.storage().persistent().set(&bond_key, &importer);
         env.events().publish(
             (symbol_short!("registr"), importer.clone()),
             (bond_id, required_collateral),

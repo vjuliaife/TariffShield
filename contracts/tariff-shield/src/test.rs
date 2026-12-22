@@ -113,6 +113,22 @@ fn cannot_initialize_twice() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Contract, #21)")]
+fn initialize_rejects_empty_admin_set() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+    client.initialize(
+        &soroban_sdk::Vec::new(&env),
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &Address::generate(&env),
+    );
+}
+
+#[test]
 fn register_importer_creates_zero_balance_account() {
     let s = setup();
     s.client
@@ -125,6 +141,16 @@ fn register_importer_creates_zero_balance_account() {
     assert!(!acct.is_clawbacked);
     assert_eq!(acct.oracle_last_updated, 0);
     assert!(!acct.dispute_raised);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")]
+fn register_importer_rejects_duplicate_bond_id() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &42, &100_000_0000000);
+    s.client
+        .register_importer(&Address::generate(&s.env), &42, &100_000_0000000);
 }
 
 #[test]
