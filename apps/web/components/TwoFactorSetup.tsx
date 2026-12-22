@@ -105,7 +105,7 @@ export function TwoFactorSetup() {
   if (enabled === null) return <p className="text-sm text-[var(--muted)]">Loading 2FA status…</p>;
 
   return (
-    <div className="space-y-4 max-w-xl">
+    <div className="space-y-4 max-w-xl" data-testid="two-factor-setup">
       {enabled ? (
         <div className="rounded-md border border-[var(--border)] bg-[var(--card)] p-4">
           <div className="flex items-center gap-2">

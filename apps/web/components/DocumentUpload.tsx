@@ -162,6 +162,7 @@ export function DocumentUpload({ importerId }: { importerId: string }) {
         role="button"
         tabIndex={0}
         aria-label="Upload PDF documents"
+        data-testid="document-dropzone"
         className={`mt-3 cursor-pointer rounded-md border-2 border-dashed px-4 py-8 text-center transition-colors ${dragging ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--border)] hover:border-[var(--accent)]/50'}`}
       >
         <p className="text-sm text-[var(--muted)]">
@@ -179,7 +180,7 @@ export function DocumentUpload({ importerId }: { importerId: string }) {
       </div>
 
       {queue.length > 0 ? (
-        <ul className="mt-4 space-y-2">
+        <ul className="mt-4 space-y-2" aria-label="Upload progress">
           {queue.map((entry) => (
             <li key={entry.id} className="rounded-md border border-[var(--border)] bg-[var(--background)] p-3">
               <div className="flex items-center justify-between gap-3">
