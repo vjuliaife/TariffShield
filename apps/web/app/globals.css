@@ -62,12 +62,8 @@
 }
 html, body { height: 100%; }
 body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-@media print {
-  :root { --foreground: #000; --background: #fff; --card: #fff; --border: #d1d5db; }
-  body { background: #fff; color: #000; }
-  .print-break-avoid { break-inside: avoid; page-break-inside: avoid; }
-  .print-report-header, .print-report-footer { display: block !important; }
-}
+@keyframes skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.skeleton-shimmer { display: block; background: linear-gradient(90deg, var(--border) 25%, color-mix(in srgb, var(--card) 70%, var(--border)) 50%, var(--border) 75%); background-size: 200% 100%; animation: skeleton-shimmer 1.5s ease-in-out infinite; }
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(12px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }

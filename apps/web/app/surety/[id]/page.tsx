@@ -9,6 +9,7 @@ import { api, type ImporterDetail, type ContractEvent, stroopsToXlm } from '@/li
 import { getUser, isAuthenticated } from '@/lib/auth';
 import { formatApiError, type FormattedError } from '@/lib/error-formatter';
 import { getEventAmountLabel } from '@/lib/event-helpers';
+import { ConfirmationModal } from '@/components/ConfirmationModal';
 
 export default function SuretyImporterDetail() {
   const params = useParams<{ id: string }>();
@@ -19,6 +20,8 @@ export default function SuretyImporterDetail() {
   const [busy, setBusy] = useState<string | null>(null);
   const [yieldXlm, setYieldXlm] = useState('1');
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [confirmClawback, setConfirmClawback] = useState(false);
+  const [clawbackError, setClawbackError] = useState<string | null>(null);
 
   // Clear success message automatically after 5 seconds
   useEffect(() => {
@@ -72,6 +75,22 @@ export default function SuretyImporterDetail() {
       }
     } catch (e) {
       setError(formatApiError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function executeClawback() {
+    if (!detail) return;
+    setBusy('clawback');
+    setClawbackError(null);
+    try {
+      await api.clawback(detail.importer.id);
+      await refresh();
+      setConfirmClawback(false);
+      setSuccessMessage('Emergency clawback successfully executed. Importer account has been frozen.');
+    } catch (e) {
+      setClawbackError(formatApiError(e).userMessage);
     } finally {
       setBusy(null);
     }
@@ -195,7 +214,7 @@ export default function SuretyImporterDetail() {
             </p>
             <button
               disabled={busy !== null || onc.isClawbacked || totalAtRisk === 0n}
-              onClick={() => act('clawback', () => api.clawback(detail.importer.id))}
+              onClick={() => { setClawbackError(null); setConfirmClawback(true); }}
               className="mt-3 rounded-md bg-danger text-white px-4 py-2 text-sm font-medium hover:opacity-90 disabled:opacity-50"
             >
               {busy === 'clawback'
@@ -206,6 +225,7 @@ export default function SuretyImporterDetail() {
                     ? 'No funds to claw back'
                     : 'Clawback now'}
             </button>
+            {confirmClawback ? <ConfirmationModal title="Confirm Clawback" description={<span>Clawback will drain <strong>{stroopsToXlm(totalAtRisk.toString())} XLM</strong> from <strong>{detail.importer.legalName}</strong> and freeze the account. This cannot be undone.</span>} confirmLabel="Execute clawback" confirmVariant="danger" error={clawbackError} onCancel={() => setConfirmClawback(false)} onConfirm={executeClawback} /> : null}
           </div>
         </div>
 
