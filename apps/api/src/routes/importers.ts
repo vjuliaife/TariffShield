@@ -1047,10 +1047,10 @@ function encodeEventsCursor(createdAt: Date, id: string): string {
   return Buffer.from(`${createdAt.toISOString()}|${id}`, 'utf8').toString('base64');
 }
 
-// GET /importers/:id/events accepts ?cursor=&limit= query params (max limit 100, default 20).
+// GET /importers/:id/events accepts ?cursor=&limit= query params (max limit 10000, default 20).
 const EventsQuerySchema = z.object({
   cursor: z.string().optional(),
-  limit: z.coerce.number().int().positive().max(100).default(20),
+  limit: z.coerce.number().int().positive().max(10000).default(20),
 });
 
 importersRouter.get('/:id/events', async (req: Request, res: Response) => {

@@ -165,6 +165,7 @@ export const api = {
     if (cursor) params.set('cursor', cursor);
     return request<EventsPage>(`/importers/${id}/events?${params.toString()}`);
   },
+  getImporterEventsForPrint: (id: string) => api.getImporterEventsCursor(id, null, 10000),
   prefetchImporter: (id: string) => {
     if (importerPrefetchCache.has(id)) return;
     const p = request<ImporterDetail>(`/importers/${id}`);
