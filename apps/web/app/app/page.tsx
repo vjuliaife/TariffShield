@@ -24,6 +24,8 @@ import { DepositWizard } from '@/components/DepositWizard';
 import { BondTimeline } from '@/components/BondTimeline';
 import { ComplianceExpirationCalendar } from '@/components/ComplianceExpirationCalendar';
 import { KycUploadDropzone } from '@/components/KycUploadDropzone';
+import { DocumentUpload } from '@/components/DocumentUpload';
+import { YieldCalculator } from '@/components/YieldCalculator';
 import { DashboardSkeleton } from '@/components/DashboardSkeleton';
 import { Spinner } from '@/components/Spinner';
 import { ErrorBanner } from '@/components/ErrorBanner';
@@ -312,6 +314,16 @@ function ImporterDashboard() {
                 />
               }
             />
+            <ActionCard
+              title="Yield projection calculator"
+              description="Project future yield from your posted collateral using APY, days, and simple or daily-compounding mode."
+              action={
+                <YieldCalculator
+                  currentCollateralStroops={onc.collateralBalance}
+                  currentApyPercent={5}
+                />
+              }
+            />
           </div>
         )}
 
@@ -400,6 +412,10 @@ function ImporterDashboard() {
 
         <div id="kyc" className="print:hidden mt-8">
           <KycUploadDropzone importerId={importer.id} />
+        </div>
+
+        <div id="documents" className="print:hidden mt-8">
+          <DocumentUpload importerId={importer.id} />
         </div>
 
         <div className="print:hidden mt-8">
