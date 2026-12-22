@@ -252,8 +252,10 @@ export function DocumentUpload({ importerId }: { importerId: string }) {
                         </button>
                       </span>
                     ) : (
-                      <button type="button" onClick={() => setDeleteConfirmId(doc.id)} className="text-xs text-[var(--muted)] hover:text-[var(--danger)]" aria-label={`Delete ${doc.filename}`}>
-                        Delete
+                      <button type="button" onClick={() => setDeleteConfirmId(doc.id)} className="text-[var(--muted)] hover:text-[var(--danger)]" aria-label={`Delete ${doc.filename}`} title="Delete document">
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                          <path fillRule="evenodd" d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022 1.005 11.36A2.75 2.75 0 0 0 7.758 19h4.484a2.75 2.75 0 0 0 2.739-2.508l1.005-11.36.149.022a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z" clipRule="evenodd" />
+                        </svg>
                       </button>
                     )}
                   </div>
