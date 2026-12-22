@@ -85,7 +85,7 @@ export function DocumentUpload({ importerId }: { importerId: string }) {
 
       void (async () => {
         try {
-          await api.uploadDocument(importerId, next.file, (percent) => {
+          await api.uploadDocument(next.file, importerId, (percent) => {
             setQueue((prev) => prev.map((e) => (e.id === entryId ? { ...e, progress: percent } : e)));
           });
           setQueue((prev) => prev.map((e) => (e.id === entryId ? { ...e, status: 'success', progress: 100 } : e)));
