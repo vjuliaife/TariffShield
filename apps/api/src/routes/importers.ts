@@ -1047,10 +1047,10 @@ function encodeEventsCursor(createdAt: Date, id: string): string {
   return Buffer.from(`${createdAt.toISOString()}|${id}`, 'utf8').toString('base64');
 }
 
-// GET /importers/:id/events accepts ?cursor=&limit= query params (max limit 100, default 20).
+// GET /importers/:id/events accepts ?cursor=&limit= query params (max limit 10000, default 20).
 const EventsQuerySchema = z.object({
   cursor: z.string().optional(),
-  limit: z.coerce.number().int().positive().max(100).default(20),
+  limit: z.coerce.number().int().positive().max(10000).default(20),
 });
 
 importersRouter.get('/:id/events', async (req: Request, res: Response) => {
@@ -3455,6 +3455,10 @@ importersRouter.get('/:id/documents', async (req: Request, res: Response) => {
     return;
   }
 
+  const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50) || 50));
+  const offset = (page - 1) * limit;
+
   // idx_documents_importer_kind (importer_id, kind, created_at DESC) makes the
   // importer_id filter an index range scan; because this query doesn't also
   // filter on kind, the created_at DESC ordering isn't fully free from the
@@ -3463,8 +3467,9 @@ importersRouter.get('/:id/documents', async (req: Request, res: Response) => {
   // small (a handful of bond-application PDFs, not an unbounded table).
   const r = await pool.query(
     `SELECT id, kind, filename, url, mime_type, size_bytes, expires_at, created_at
-       FROM documents WHERE importer_id = $1 ORDER BY created_at DESC`,
-    [importer.id]
+       FROM documents WHERE importer_id = $1 ORDER BY created_at DESC
+       LIMIT $2 OFFSET $3`,
+    [importer.id, limit, offset]
   );
 
   const documents = r.rows.map((d) => ({
@@ -3479,7 +3484,7 @@ importersRouter.get('/:id/documents', async (req: Request, res: Response) => {
     expiresInSeconds: 900,
   }));
 
-  res.json({ documents });
+  res.json({ documents, page, limit });
 });
 
 // ── #1028: Multi-bond portfolio view ──────────────────────────────────────
@@ -3671,16 +3676,16 @@ importersRouter.get('/:id/forecast', async (req: Request, res: Response) => {
   });
 });
 
-// DELETE /importers/:id/documents/:docId — surety_admin only
+// DELETE /importers/:id/documents/:docId — owner or surety_admin
 importersRouter.delete('/:id/documents/:docId', async (req: Request, res: Response) => {
   const user = (req as AuthedRequest).user;
-  if (user.role !== 'surety_admin') {
-    res.status(403).json({ error: 'surety admin only' });
-    return;
-  }
   const importer = await loadImporterFor(req, String(req.params.id ?? ''));
   if (!importer) {
     res.status(404).json({ error: 'not found' });
+    return;
+  }
+  if (user.role !== 'surety_admin' && importer.user_id !== user.id) {
+    res.status(403).json({ error: 'forbidden' });
     return;
   }
 

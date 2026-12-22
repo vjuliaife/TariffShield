@@ -105,7 +105,7 @@ export function TwoFactorSetup() {
   if (enabled === null) return <p className="text-sm text-[var(--muted)]">Loading 2FA status…</p>;
 
   return (
-    <div className="space-y-4 max-w-xl">
+    <div className="space-y-4 max-w-xl" data-testid="two-factor-setup">
       {enabled ? (
         <div className="rounded-md border border-[var(--border)] bg-[var(--card)] p-4">
           <div className="flex items-center gap-2">
@@ -169,24 +169,39 @@ export function TwoFactorSetup() {
             </div>
           </div>
 
-          <label className="block">
-            <span className="block text-sm font-medium text-[var(--foreground)]">Verification code</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={code}
-              onChange={(e) => {
-                const v = e.target.value.replace(/\D/g, '').slice(0, 6);
-                setCode(v);
-                if (v.length === 6) void verify(v);
-              }}
-              className="mt-1 block w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm tracking-[0.3em] text-[var(--foreground)]"
-              placeholder="000000"
-              autoComplete="one-time-code"
-            />
-            <span className="mt-1 block text-xs text-[var(--muted)]">Enter the 6-digit code to confirm enrollment.</span>
-          </label>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void verify(code);
+            }}
+            className="block"
+          >
+            <label className="block">
+              <span className="block text-sm font-medium text-[var(--foreground)]">Verification code</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={code}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setCode(v);
+                  if (v.length === 6) void verify(v);
+                }}
+                className="mt-1 block w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm tracking-[0.3em] text-[var(--foreground)]"
+                placeholder="000000"
+                autoComplete="one-time-code"
+              />
+              <span className="mt-1 block text-xs text-[var(--muted)]">Enter the 6-digit code to confirm enrollment.</span>
+            </label>
+            <button
+              type="submit"
+              disabled={busy || code.length !== 6}
+              className="mt-3 rounded-md bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-50"
+            >
+              {busy ? 'Verifying…' : 'Verify & enable'}
+            </button>
+          </form>
         </div>
       )}
 
