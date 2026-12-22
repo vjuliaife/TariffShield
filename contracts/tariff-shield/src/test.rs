@@ -153,6 +153,64 @@ fn register_importer_rejects_duplicate_bond_id() {
         .register_importer(&Address::generate(&s.env), &42, &100_000_0000000);
 }
 
+// Regression/baseline for issue #516 (bond_id uniqueness in register_importer).
+// The uniqueness guard (DataKey::Bond) is present in register_importer; this test
+// registers importer A then attempts importer B with the identical bond_id and asserts
+// the second registration is rejected. If the uniqueness check is ever removed, this
+// test fails (and the pre-fix baseline would be: both succeed). Linked to issue #516.
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")]
+fn register_importer_rejects_shared_bond_id_across_distinct_importers() {
+    let s = setup();
+    let importer_a = s.importer.clone();
+    let importer_b = Address::generate(&s.env);
+    let bond_id = 777u64;
+
+    s.client
+        .register_importer(&importer_a, &bond_id, &100_000_0000000);
+    let acct_a = s.client.get_account(&importer_a);
+    assert_eq!(acct_a.bond_id, bond_id);
+    assert_eq!(acct_a.collateral_balance, 0);
+    assert_eq!(acct_a.required_collateral, 100_000_0000000);
+    assert_eq!(acct_a.reserve_balance, 0);
+    assert_eq!(acct_a.yield_accrued, 0);
+
+    // Second distinct importer with the same bond_id must be rejected by the
+    // DataKey::Bond uniqueness guard in register_importer.
+    s.client
+        .register_importer(&importer_b, &bond_id, &200_000_0000000);
+}
+
+// Control case for issue #516: distinct bond_ids register independently and each
+// importer's Account fields are tracked separately despite separate registrations.
+#[test]
+fn register_importer_distinct_bond_ids_are_tracked_independently() {
+    let s = setup();
+    let importer_a = s.importer.clone();
+    let importer_b = Address::generate(&s.env);
+
+    s.client
+        .register_importer(&importer_a, &101, &100_000_0000000);
+    s.client
+        .register_importer(&importer_b, &202, &200_000_0000000);
+
+    let acct_a = s.client.get_account(&importer_a);
+    let acct_b = s.client.get_account(&importer_b);
+
+    assert_eq!(acct_a.bond_id, 101);
+    assert_eq!(acct_b.bond_id, 202);
+    assert_eq!(acct_a.collateral_balance, 0);
+    assert_eq!(acct_b.collateral_balance, 0);
+    assert_eq!(acct_a.required_collateral, 100_000_0000000);
+    assert_eq!(acct_b.required_collateral, 200_000_0000000);
+    assert_eq!(acct_a.reserve_balance, 0);
+    assert_eq!(acct_b.reserve_balance, 0);
+    assert_eq!(acct_a.yield_accrued, 0);
+    assert_eq!(acct_b.yield_accrued, 0);
+    assert!(!acct_a.is_clawbacked);
+    assert!(!acct_b.is_clawbacked);
+}
+
 #[test]
 fn deposit_collateral_transfers_token_and_updates_balance() {
     let s = setup();

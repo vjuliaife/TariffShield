@@ -56,6 +56,18 @@ export interface EventsPage {
   nextCursor: string | null;
 }
 
+export interface BondDocument {
+  id: string;
+  kind: string;
+  filename: string;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  downloadUrl?: string;
+  expiresInSeconds?: number;
+}
+
 export interface ImporterMetrics {
   totalImporters: number;
   totalBondValue: string;
@@ -228,6 +240,71 @@ export const api = {
   deleteAnnotation: (id: string) =>
     request<{ success: boolean }>(`/bond-annotations/${id}`, { method: 'DELETE' }),
 
+  // ── Bond documents (#201) ────────────────────────────────────────────────
+  listDocuments: (importerIdOrOpts: string | { page?: number; limit?: number; importerId?: string }, opts?: { page?: number; limit?: number }) => {
+    const importerId = typeof importerIdOrOpts === 'string' ? importerIdOrOpts : (importerIdOrOpts.importerId ?? '');
+    const o = (typeof importerIdOrOpts === 'string' ? opts : importerIdOrOpts) || {};
+    const params = new URLSearchParams();
+    if (o.page) params.set('page', String(o.page));
+    if (o.limit) params.set('limit', String(o.limit));
+    const q = params.toString();
+    return request<{ documents: BondDocument[]; page?: number; limit?: number }>(`/importers/${importerId}/documents${q ? `?${q}` : ''}`);
+  },
+  uploadDocument: async (
+    fileOrImporterId: File | string,
+    importerIdOrFile: string | File,
+    onProgress?: (percent: number) => void
+  ): Promise<{ document: BondDocument }> => {
+    const file = fileOrImporterId instanceof File ? fileOrImporterId : (importerIdOrFile as File);
+    const importerId = typeof fileOrImporterId === 'string' ? fileOrImporterId : (importerIdOrFile as string);
+    const b64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result ?? '');
+        resolve(dataUrl.split(',')[1] ?? '');
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('failed to read file'));
+      reader.readAsDataURL(file);
+    });
+    const body = JSON.stringify({
+      kind: 'cbp_form_301',
+      filename: file.name,
+      mimeType: file.type || 'application/pdf',
+      fileBase64: b64,
+      sizeBytes: file.size,
+    });
+    const url = `${BASE}/importers/${importerId}/documents`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const token = getToken();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    return await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && onProgress) onProgress(Math.round((evt.loaded / evt.total) * 100));
+      };
+      xhr.onerror = () => reject(new ApiError(0, 'Network error'));
+      xhr.onload = () => {
+        const text = xhr.responseText || '';
+        let data: unknown = null;
+        try { data = text ? JSON.parse(text) : null; } catch { /* ignore */ }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve((data ?? { document: null }) as { document: BondDocument });
+        } else {
+          const d = data as { error?: string; details?: unknown } | null;
+          reject(new ApiError(xhr.status, d?.error ?? `HTTP ${xhr.status}`, d?.details));
+        }
+      };
+      xhr.send(body);
+    });
+  },
+  deleteDocument: (importerIdOrDocId: string, docIdMaybe?: string) => {
+    const docId = docIdMaybe ?? importerIdOrDocId;
+    const importerId = docIdMaybe ? importerIdOrDocId : '';
+    return request<{ success: boolean }>(`/importers/${importerId}/documents/${docId}`, { method: 'DELETE' });
+  },
+
   // ── Developer usage dashboard (#1043) ────────────────────────────────────
   developerKeys: () => request<{ keys: DeveloperKey[] }>('/developer/keys'),
   developerUsage: () =>
@@ -297,6 +374,7 @@ export const api = {
     request<{ user: { id: string; email: string; role: string; fullName?: string | null; companyName?: string | null } }>(
       '/auth/me'
     ),
+  getXlmPrice: () => request<{ usd: number }>('/price/xlm', { auth: false }),
   updateProfile: (b: { fullName?: string; email?: string; companyName?: string }) =>
     request<{ user: AuthUser; profile?: { fullName?: string; companyName?: string } }>(
       '/auth/profile',
