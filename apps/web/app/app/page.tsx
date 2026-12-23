@@ -20,8 +20,10 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 import { Nav } from '@/components/Nav';
 import { HealthScore } from '@/components/HealthScore';
+import { UtilizationGauge } from '@/components/UtilizationGauge';
 import { DepositWizard } from '@/components/DepositWizard';
 import { BondTimeline } from '@/components/BondTimeline';
+import { TransactionTimeline } from '@/components/TransactionTimeline';
 import { ComplianceExpirationCalendar } from '@/components/ComplianceExpirationCalendar';
 import { KycUploadDropzone } from '@/components/KycUploadDropzone';
 import { DocumentUpload } from '@/components/DocumentUpload';
@@ -51,7 +53,6 @@ import {
 import { getUser, isAuthenticated } from '@/lib/auth';
 import { formatApiError, type FormattedError } from '@/lib/error-formatter';
 import { useToast } from '@/components/ToastProvider';
-import { getEventAmountLabel } from '@/lib/event-helpers';
 import { useYieldProjection } from '@/lib/workers/useYieldProjection';
 import type { YieldProjectionResponse } from '@/lib/workers/yieldWorker.types';
 import * as Sentry from '@sentry/nextjs';
@@ -216,15 +217,11 @@ function ImporterDashboard() {
         <BondTimeline events={events} importerId={importer.id} userRole="importer" />
         <div className="mt-8">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
-            On-chain event log
+            Transaction history
           </h2>
-          <EventLog
-            key={importer.id + '-' + refreshCount}
-            importerId={importer.id}
-            events={events}
-            setEvents={setEvents}
-            onSelectTx={setSelectedTx}
-          />
+          <div className="mt-3">
+            <TransactionTimeline importerId={importer.id} onEventsChange={setEvents} />
+          </div>
         </div>
       </section>
     ),
@@ -241,7 +238,7 @@ function ImporterDashboard() {
         <p className="mt-4 text-sm">Importer: <strong>{importer.legalName}</strong>{importer.ein ? ` · EIN ${importer.ein}` : ''}</p>
         <p className="text-xs text-muted">Generated {new Date().toISOString()}</p>
       </div>
-      <main className="max-w-5xl mx-auto px-6 py-10">
+      <main id="main-content" className="max-w-5xl mx-auto px-6 py-10">
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div>
             <p className="text-xs uppercase tracking-wide text-muted">Customs Bond</p>
@@ -571,23 +568,14 @@ const BalanceSummary = memo(function BalanceSummary({
       </div>
 
       <div className="mt-4 rounded-lg border border-border bg-card p-4">
-        <div className="flex items-center justify-between text-sm mb-2">
-          <span className="text-muted">Bond utilization</span>
-          <span className="font-mono">{utilization}%</span>
-        </div>
-        <div className="h-2 bg-border rounded overflow-hidden">
-          <div
-            className={`h-full ${shortfall > 0n ? 'bg-danger' : 'bg-success'}`}
-            style={{ width: `${Math.min(utilization, 100)}%` }}
-          />
-        </div>
+        <UtilizationGauge value={utilization} />
         {shortfall > 0n ? (
-          <p className="mt-2 text-xs text-danger">
+          <p className="mt-3 text-center text-xs text-danger">
             Shortfall <span className="font-mono">{formatted.shortfall} XLM</span> — auto-top-up
             will draw from reserve.
           </p>
         ) : excess > 0n ? (
-          <p className="mt-2 text-xs text-success">
+          <p className="mt-3 text-center text-xs text-success">
             Excess <span className="font-mono">{formatted.excess} XLM</span> — withdrawable.
           </p>
         ) : null}
@@ -876,157 +864,6 @@ function YieldProjectionChart({ monthly }: { monthly: YieldProjectionResponse['m
 }
 
 /**
- * EventLog (#255): lazy-loads the event log with infinite scroll +
- * cursor pagination. Nothing is fetched until the section (specifically,
- * the sentinel div at its bottom) scrolls within 200px of the viewport,
- * deferring this network call and its DOM nodes off the initial page load.
- */
-function EventLog({
-  importerId,
-  events,
-  setEvents,
-  onSelectTx,
-}: {
-  importerId: string;
-  events: ContractEvent[];
-  setEvents: React.Dispatch<React.SetStateAction<ContractEvent[]>>;
-  onSelectTx: (hash: string) => void;
-}) {
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<FormattedError | string | null>(null);
-  const [started, setStarted] = useState(false);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const seenIds = useRef<Set<string>>(new Set());
-
-  const loadNextPage = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const page = await api.getImporterEventsCursor(importerId, cursor);
-      const fresh = page.data.filter((e) => !seenIds.current.has(e.id));
-      for (const e of fresh) seenIds.current.add(e.id);
-      setEvents((prev) => [...prev, ...fresh]);
-      setCursor(page.nextCursor);
-      setHasMore(page.nextCursor !== null);
-    } catch (e) {
-      setError(formatApiError(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [importerId, cursor, setEvents]);
-
-  // Fires the *first* page load once the sentinel enters the viewport, and
-  // every subsequent page as the user scrolls within 200px of the bottom.
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!sentinel) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          if (!started) setStarted(true);
-          if (hasMore && !loading) loadNextPage();
-        }
-      },
-      { rootMargin: '200px' }
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [loadNextPage, hasMore, loading, started]);
-
-  return (
-    <>
-      {!printMode && !started && !loading && events.length === 0 && !error ? (
-        <div className="mt-3 flex items-center gap-3 flex-wrap">
-          <p className="text-sm text-muted">Scroll to load event history…</p>
-          <button
-            type="button"
-            onClick={() => {
-              setStarted(true);
-              loadNextPage();
-            }}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-card"
-          >
-            Load event history
-          </button>
-        </div>
-      ) : !printMode && events.length === 0 && !loading && !error ? (
-        <p className="mt-3 text-sm text-muted">No events yet.</p>
-      ) : (
-        <ul className="mt-3 divide-y divide-border rounded-lg border border-border bg-card overflow-hidden">
-          {events.map((e) => (
-            <EventLogRow key={e.id} event={e} onSelectTx={onSelectTx} />
-          ))}
-        </ul>
-      )}
-
-      {loading ? (
-        <ul className="mt-3 space-y-2" aria-label="Loading events">
-          {Array.from({ length: 5 }, (_, index) => (
-            <li key={index} className="rounded-md border border-border bg-card p-3">
-              <Skeleton height="2.5rem" className="rounded" />
-            </li>
-          ))}
-        </ul>
-      ) : error ? (
-        <div className="mt-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="font-medium text-danger">
-                {events.length > 0
-                  ? `Couldn't load more events: ${formatApiError(error).userMessage}`
-                  : `Couldn't load event history: ${formatApiError(error).userMessage}`}
-              </p>
-              {events.length > 0 && (
-                <p className="mt-1 text-xs text-muted">
-                  Previously loaded events remain visible and unaffected.
-                </p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={loadNextPage}
-              className="self-start sm:self-center shrink-0 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-card"
-            >
-              Retry
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Sentinel: IntersectionObserver target, 200px above the true bottom via rootMargin. */}
-      <div ref={sentinelRef} />
-    </>
-  );
-}
-
-/**
- * EventLogRow (#254): a single on-chain event row. Memoized so unrelated
- * dashboard re-renders (busy state, error banner, form inputs) don't
- * re-render the full event list — only rows whose own event data changed.
- */
-const EventLogRow = memo(function EventLogRow({ event, onSelectTx }: { event: ContractEvent; onSelectTx: (hash: string) => void }) {
-  const amountLabel = useMemo(() => getEventAmountLabel(event), [event]);
-  return (
-    <li className="print-break-avoid px-4 py-3 flex items-center justify-between gap-4">
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium">{event.kind}</p>
-        <p className="text-xs text-muted">{new Date(event.createdAt).toLocaleString()}</p>
-      </div>
-      <span className="text-sm font-mono">{amountLabel}</span>
-      {event.txUrl ? (
-        <button type="button" onClick={() => onSelectTx(event.txHash)} className="text-xs text-accent hover:underline font-mono">
-          {event.txHash.slice(0, 8)}…
-        </button>
-      ) : null}
-    </li>
-  );
-});
-
-// #1082: this card deliberately renders no busy text of its own. Each action
-// below owns exactly one busy indicator, shown on the control that started it,
-// so a single in-flight action never surfaces two differently-worded messages.
 function ActionCard({
   title,
   description,
@@ -1095,7 +932,9 @@ function TariffForm({
   return (
     <div>
       <div className="flex gap-2">
+        <label htmlFor="tariff-annual-duty" className="sr-only">Annual duty (USD)</label>
         <input
+          id="tariff-annual-duty"
           type="number"
           min={100}
           value={duty}
@@ -1190,11 +1029,12 @@ function WithdrawCard({
   return (
     <div className="rounded-md border border-border bg-card px-3 py-2">
       <div className="flex items-center justify-between text-xs text-muted mb-1.5">
-        <span>Amount to withdraw (XLM)</span>
+        <label htmlFor="withdraw-amount">Amount to withdraw (XLM)</label>
         <span className="font-mono">Max {maxXlm}</span>
       </div>
       <div className="flex items-center gap-2">
         <input
+          id="withdraw-amount"
           type="number"
           step="0.01"
           value={xlm}
@@ -1364,22 +1204,27 @@ function Field({
   /** Field-specific error guidance text. */
   error?: string;
 }) {
+  const id = `field-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const errorId = `${id}-error`;
   return (
-    <label className="block">
-      <span className="block text-sm font-medium">{label}</span>
+    <div className="block">
+      <label htmlFor={id} className="block text-sm font-medium">{label}</label>
       <input
+        id={id}
         type={type}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         required={required}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         className={`mt-1 block w-full rounded-md border ${
           error ? 'border-danger' : 'border-border'
         } bg-card px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent`}
       />
-      {error ? <span className="mt-1 block text-xs text-danger">{error}</span> : null}
+      {error ? <span id={errorId} className="mt-1 block text-xs text-danger">{error}</span> : null}
       {hint ? <span className="mt-1 block text-xs text-muted">{hint}</span> : null}
-    </label>
+    </div>
   );
 }
 

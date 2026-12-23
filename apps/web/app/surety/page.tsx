@@ -118,7 +118,7 @@ export default function SuretyDashboard() {
   return (
     <>
       <Nav />
-      <main className="max-w-5xl mx-auto px-6 py-10">
+      <main id="main-content" className="max-w-5xl mx-auto px-6 py-10">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Surety portfolio</h1>

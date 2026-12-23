@@ -46,24 +46,26 @@ export default function Signup() {
   return (
     <>
       <Nav />
-      <main className="max-w-md mx-auto px-6 py-16">
+      <main id="main-content" className="max-w-md mx-auto px-6 py-16">
         <h1 className="text-2xl font-semibold tracking-tight">Create your account</h1>
         <p className="mt-2 text-sm text-muted">Pick your role. Demo is on Stellar testnet.</p>
 
         <form onSubmit={onSubmit} className="mt-8 space-y-4">
-          <label className="block">
-            <span className="block text-sm font-medium">Role</span>
+          <div className="block">
+            <label htmlFor="signup-role" className="block text-sm font-medium">Role</label>
             <select
+              id="signup-role"
               value={form.role}
               onChange={(e) =>
                 setForm({ ...form, role: e.target.value as 'importer' | 'surety_admin' })
               }
+              aria-describedby="signup-role-help"
               className="mt-1 block w-full rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-accent focus:outline-none"
             >
               <option value="importer">Importer (CBP bondholder)</option>
               <option value="surety_admin">Surety admin (Roanoke / Avalon / etc.)</option>
             </select>
-            <p className="mt-2 text-xs text-muted leading-relaxed">
+            <p id="signup-role-help" className="mt-2 text-xs text-muted leading-relaxed">
               {form.role === 'importer'
                 ? 'Importers post yield-bearing USDC collateral, configure auto-top-up reserves, and view active customs-bond metrics.'
                 : 'Surety admins manage continuous importer portfolios, set required collateral, accrue yield, and execute emergency clawbacks.'}{' '}
@@ -71,56 +73,62 @@ export default function Signup() {
               <span className="font-semibold text-foreground/80">cannot be changed</span> after
               registration without contacting support.
             </p>
-          </label>
-          <label className="block">
-            <span className="block text-sm font-medium">Work email</span>
+          </div>
+          <div className="block">
+            <label htmlFor="signup-email" className="block text-sm font-medium">Work email</label>
             <input
+              id="signup-email"
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               placeholder="ops@example.com"
               required
+              aria-describedby={error ? 'signup-error' : undefined}
               className="mt-1 block w-full rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
             />
-          </label>
-          <label className="block">
-            <span className="block text-sm font-medium">Password</span>
+          </div>
+          <div className="block">
+            <label htmlFor="signup-password" className="block text-sm font-medium">Password</label>
             <input
+              id="signup-password"
               type="password"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               placeholder="At least 8 characters"
               required
               minLength={8}
+              aria-describedby={error ? 'signup-error' : undefined}
               className="mt-1 block w-full rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
             />
-          </label>
+          </div>
           {form.role === 'importer' && (
-            <label className="block">
-              <span className="block text-sm font-medium">
+            <div className="block">
+              <label htmlFor="signup-referral" className="block text-sm font-medium">
                 Referral code <span className="text-muted">(optional)</span>
-              </span>
+              </label>
               <input
+                id="signup-referral"
                 value={form.referralCode}
                 onChange={(e) => setForm({ ...form, referralCode: e.target.value.toUpperCase() })}
                 maxLength={12}
                 pattern="[A-Fa-f0-9]{12}"
                 className="mt-1 block w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
               />
-            </label>
+            </div>
           )}
-          <label className="flex items-start gap-2 text-xs text-muted">
+          <div className="flex items-start gap-2 text-xs text-muted">
             <input
+              id="signup-accept-tos"
               type="checkbox"
               checked={form.accept_tos}
               onChange={(e) => setForm({ ...form, accept_tos: e.target.checked })}
               required
               className="mt-0.5"
             />
-            <span>I accept the Terms of Service.</span>
-          </label>
+            <label htmlFor="signup-accept-tos">I accept the Terms of Service.</label>
+          </div>
           {error ? (
-            <p className="rounded border border-danger bg-danger/10 px-3 py-2 text-sm text-danger">
+            <p id="signup-error" role="alert" className="rounded border border-danger bg-danger/10 px-3 py-2 text-sm text-danger">
               {error}
             </p>
           ) : null}
