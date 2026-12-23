@@ -1608,6 +1608,84 @@ fn benchmark_register_importer_scaling() {
     }
 }
 
+#[test]
+#[should_panic(expected = "Error(Contract, #5)")]
+fn deposit_collateral_fails_with_negative_amount() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client
+        .deposit_collateral(&s.importer, &s.funder, &-1_0000000);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #5)")]
+fn deposit_reserve_fails_with_negative_amount() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client
+        .deposit_reserve(&s.importer, &s.funder, &-1_0000000);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #5)")]
+fn set_required_collateral_fails_with_negative_amount() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client.set_required_collateral(
+        &s.oracle_admin,
+        &s.importer,
+        &-1_0000000,
+        &None,
+        &false,
+        &false,
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #15)")]
+fn set_required_collateral_fails_for_non_oracle_admin_caller() {
+    let s = setup();
+    let non_oracle_admin = Address::generate(&s.env);
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+    s.client.set_required_collateral(
+        &non_oracle_admin,
+        &s.importer,
+        &175_000_0000000,
+        &None,
+        &false,
+        &false,
+    );
+}
+
+#[test]
+#[should_panic]
+fn deposit_collateral_overflow_on_cumulative_addition() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &i128::MAX);
+
+    s.client
+        .deposit_collateral(&s.importer, &s.funder, &100_000_0000000);
+
+    let acct = s.client.get_account(&s.importer);
+    assert_eq!(acct.collateral_balance, 100_000_0000000);
+
+    s.client
+        .deposit_collateral(&s.importer, &s.funder, &i128::MAX);
+}
+
+#[test]
+fn rotate_oracle_admin_updates_oracle_admin_address() {
+    let s = setup();
+    let new_oracle_admin = Address::generate(&s.env);
+    s.client.rotate_oracle_admin(&s.admin1, &new_oracle_admin);
+    assert_eq!(s.client.get_oracle_admin(), new_oracle_admin);
+}
+
 // #1127 — cost of a single `deposit_reserve` / `deposit_collateral` call after
 // a varying number of *prior* deposits, to check whether the per-call resource
 // cost grows with the importer's deposit history. Both functions load one
