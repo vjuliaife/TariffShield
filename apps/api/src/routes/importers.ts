@@ -59,9 +59,17 @@ importersRouter.use(authMiddleware);
 importersRouter.use(privacyReacceptanceGate);
 importersRouter.use(tosReacceptanceGate);
 
-const CreateImporterSchema = z.object({
+export const EIN_REGEX = /^\d{2}-\d{7}$/;
+
+export const EinSchema = z
+  .string({ required_error: 'EIN is required' })
+  .regex(EIN_REGEX, 'Invalid EIN format. Must match XX-XXXXXXX (2 digits, hyphen, 7 digits)');
+
+export const einSchema = EinSchema;
+
+export const CreateImporterSchema = z.object({
   legalName: z.string().min(1),
-  ein: z.string().optional(),
+  ein: EinSchema,
   bondId: z.coerce.number().int().positive(),
   initialRequiredCollateral: z.string().regex(/^\d+$/),
   businessState: z.string().length(2).toUpperCase().optional(),
@@ -76,6 +84,15 @@ importersRouter.post('/', async (req: Request, res: Response) => {
 
   const parse = CreateImporterSchema.safeParse(req.body);
   if (!parse.success) {
+    const einIssue = parse.error.issues.find((issue) => issue.path.includes('ein'));
+    if (einIssue) {
+      res.status(422).json({
+        error: einIssue.message || 'Invalid EIN format. Must match XX-XXXXXXX (2 digits, hyphen, 7 digits)',
+        target: 'ein',
+        details: parse.error.issues,
+      });
+      return;
+    }
     res.status(400).json({ error: 'invalid input', target: 'body', details: parse.error.issues });
     return;
   }
