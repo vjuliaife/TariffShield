@@ -3,6 +3,7 @@ import pino from 'pino';
 import { pool } from '../db.js';
 
 const logger = pino({ name: 'webhooks' });
+export const webhookLogger = logger;
 
 export type WebhookEventType = 'deposit' | 'top_up' | 'clawback';
 
@@ -141,6 +142,37 @@ export async function executeWebhookDelivery(
 
   const deliveredAt = isSuccess ? new Date() : null;
   const nextRetryAt = canRetry ? new Date(Date.now() + nextDelayMs!) : null;
+
+  if (!isSuccess) {
+    if (status === 'pending_retry') {
+      logger.warn(
+        {
+          subscriptionId: sub.id,
+          importerId: sub.importer_id,
+          eventType,
+          attemptNumber,
+          statusCode,
+          errorMessage,
+          targetUrl: sub.target_url,
+          nextRetryAt,
+        },
+        `Webhook delivery attempt ${attemptNumber} failed; retry scheduled in ${nextDelayMs}ms`
+      );
+    } else {
+      logger.error(
+        {
+          subscriptionId: sub.id,
+          importerId: sub.importer_id,
+          eventType,
+          attemptNumber,
+          statusCode,
+          errorMessage,
+          targetUrl: sub.target_url,
+        },
+        `Webhook delivery failed permanently after ${attemptNumber} attempts`
+      );
+    }
+  }
 
   const insertRes = await pool.query<WebhookDeliveryRow>(
     `INSERT INTO webhook_deliveries (
