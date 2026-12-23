@@ -15,14 +15,14 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsx --test src/compatibility.test.ts",
+    "test": "tsx --test src/compatibility.test.ts src/invokeAndSimulate.test.ts src/importerLifecycle.test.ts",
     "lint": "eslint --max-warnings 0 src",
     "lint:fix": "eslint --fix src",
     "format:check": "prettier --check .",
     "format": "prettier --write ."
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^15.1.0"
+    "@stellar/stellar-sdk": "^17.5.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.0",

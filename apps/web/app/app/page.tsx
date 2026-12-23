@@ -24,13 +24,20 @@ import { DepositWizard } from '@/components/DepositWizard';
 import { BondTimeline } from '@/components/BondTimeline';
 import { ComplianceExpirationCalendar } from '@/components/ComplianceExpirationCalendar';
 import { KycUploadDropzone } from '@/components/KycUploadDropzone';
+import { DocumentUpload } from '@/components/DocumentUpload';
+import { YieldCalculator } from '@/components/YieldCalculator';
 import { DashboardSkeleton } from '@/components/DashboardSkeleton';
+import { Skeleton } from '@/components/Skeleton';
+import { EmptyState } from '@/components/EmptyState';
+import { ScenarioModeler } from '@/components/ScenarioModeler';
 import { Spinner } from '@/components/Spinner';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { CurrencyDisplaySettings } from '@/components/CurrencyDisplaySettings';
 import { DashboardWidgetLayout } from '@/components/DashboardWidgetLayout';
 import { ImporterSetupPanel } from '@/components/ImporterSetupPanel';
 import { NpsSurvey } from '@/components/NpsSurvey';
+import { ConfirmationModal } from '@/components/ConfirmationModal';
+import { StellarTxWidget } from '@/components/StellarTxWidget';
 import { useDisplayCurrency } from '@/lib/useDisplayCurrency';
 import { formatConverted } from '@/lib/currency';
 import {
@@ -43,6 +50,7 @@ import {
 } from '@/lib/api';
 import { getUser, isAuthenticated } from '@/lib/auth';
 import { formatApiError, type FormattedError } from '@/lib/error-formatter';
+import { useToast } from '@/components/ToastProvider';
 import { getEventAmountLabel } from '@/lib/event-helpers';
 import { useYieldProjection } from '@/lib/workers/useYieldProjection';
 import type { YieldProjectionResponse } from '@/lib/workers/yieldWorker.types';
@@ -50,6 +58,7 @@ import * as Sentry from '@sentry/nextjs';
 
 function ImporterDashboard() {
   const router = useRouter();
+  const { toast } = useToast();
   const [importer, setImporter] = useState<Importer | null>(null);
   const [detail, setDetail] = useState<ImporterDetail | null>(null);
   const [error, setError] = useState<FormattedError | string | null>(null);
@@ -57,6 +66,8 @@ function ImporterDashboard() {
   const [events, setEvents] = useState<ContractEvent[]>([]);
   const [refreshCount, setRefreshCount] = useState(0);
   const [showTopUpConfirm, setShowTopUpConfirm] = useState(false);
+  const [showScenarioModeler, setShowScenarioModeler] = useState(false);
+  const [scenarioDepositAmount, setScenarioDepositAmount] = useState<string | null>(null);
   const displayCurrency = useDisplayCurrency();
 
   const refresh = useCallback(async () => {
@@ -71,32 +82,60 @@ function ImporterDashboard() {
       setImporter(first);
       const d = await api.getImporter(first.id);
       setDetail(d);
-      setEvents([]);
       setRefreshCount((prev) => prev + 1);
     } catch (e) {
       setError(formatApiError(e));
     }
   }, []);
 
+  const printReport = useCallback(async () => {
+    if (!importer) return;
+    setPrinting(true);
+    setError(null);
+    try {
+      const page = await api.getImporterEventsForPrint(importer.id);
+      setEvents(page.data);
+      window.setTimeout(() => window.print(), 0);
+    } catch (e) {
+      setError(formatApiError(e));
+    } finally {
+      setPrinting(false);
+    }
+  }, [importer]);
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        void printReport();
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [printReport]);
+
   const action = useCallback(
-    async (name: string, fn: () => Promise<unknown>) => {
+    async (name: string, fn: () => Promise<unknown>, successMessage?: string) => {
       setBusy(name);
       setError(null);
       try {
         await fn();
         await refresh();
+        if (successMessage) toast.success(successMessage);
       } catch (e) {
-        setError(formatApiError(e));
+        const formatted = formatApiError(e);
+        setError(formatted);
+        toast.error('Action failed', formatted.userMessage);
       } finally {
         setBusy(null);
       }
     },
-    [refresh]
+    [refresh, toast]
   );
 
   const handleTopUp = useCallback(() => {
     if (!importer) return;
-    return action('topup', () => api.autoTopUp(importer.id));
+    return action('topup', () => api.autoTopUp(importer.id), 'Reserve top-up completed');
   }, [action, importer]);
 
   useEffect(() => {
@@ -141,6 +180,9 @@ function ImporterDashboard() {
     return (
       <>
         <Nav />
+        <div className="max-w-md mx-auto px-6 pt-10">
+          <EmptyState title="Start your importer bond" description="Register an importer to model tariff exposure, manage collateral, and review on-chain activity." />
+        </div>
         <RegisterImporter onCreated={refresh} setError={setError} error={error} />
       </>
     );
@@ -149,7 +191,7 @@ function ImporterDashboard() {
   if (!detail) {
     return (
       <>
-        <Nav />
+        <div className="print:hidden"><Nav /></div>
         <DashboardSkeleton />
       </>
     );
@@ -170,7 +212,7 @@ function ImporterDashboard() {
     ),
     yield: <YieldProjectionPanel currentBalanceStroops={onc.collateralBalance} />,
     activity: (
-      <section aria-label="Bond activity">
+      <section id="events" aria-label="Bond activity">
         <BondTimeline events={events} importerId={importer.id} userRole="importer" />
         <div className="mt-8">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">
@@ -181,6 +223,7 @@ function ImporterDashboard() {
             importerId={importer.id}
             events={events}
             setEvents={setEvents}
+            onSelectTx={setSelectedTx}
           />
         </div>
       </section>
@@ -189,7 +232,15 @@ function ImporterDashboard() {
 
   return (
     <>
-      <Nav />
+      <div className="print:hidden"><Nav /></div>
+      <div className="print-report-header hidden print:block max-w-5xl mx-auto px-6 pt-8">
+        <div className="flex items-center gap-3">
+          <svg aria-label="TariffShield logo" viewBox="0 0 32 32" className="h-8 w-8 text-accent" fill="none"><path d="M16 3 27 7v8c0 7-4.5 11-11 14C9.5 26 5 22 5 15V7l11-4Z" stroke="currentColor" strokeWidth="2"/><path d="m10 15 4 4 8-8" stroke="currentColor" strokeWidth="2"/></svg>
+          <div><p className="text-lg font-semibold">TariffShield bond report</p><p className="text-sm text-muted">Generated by TariffShield</p></div>
+        </div>
+        <p className="mt-4 text-sm">Importer: <strong>{importer.legalName}</strong>{importer.ein ? ` · EIN ${importer.ein}` : ''}</p>
+        <p className="text-xs text-muted">Generated {new Date().toISOString()}</p>
+      </div>
       <main className="max-w-5xl mx-auto px-6 py-10">
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div>
@@ -206,6 +257,7 @@ function ImporterDashboard() {
             </p>
             <p className="mt-1 text-xs text-muted font-mono break-all">{importer.stellarAddress}</p>
           </div>
+          <button type="button" onClick={() => void printReport()} disabled={printing} className="print:hidden rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-card disabled:opacity-50">{printing ? 'Preparing report…' : 'Print report'}</button>
           {detail.importer.registeredOnChainTx ? (
             <a
               className="text-xs text-accent hover:underline font-mono"
@@ -234,7 +286,7 @@ function ImporterDashboard() {
         <ImporterSetupPanel />
 
         {!onc.isClawbacked && (
-          <div id="tariff" className="mt-6 grid gap-4 sm:grid-cols-3">
+          <div id="tariff" className="print:hidden mt-6 grid gap-4 sm:grid-cols-3">
             <ActionCard
               title="Update tariff exposure"
               description="Re-run required collateral from annual duty estimate. Demo computes required = annual_duty × 10% × 50%."
@@ -256,6 +308,7 @@ function ImporterDashboard() {
                   bucket="collateral"
                   onDone={refresh}
                   setError={setError}
+                  initialXlm={scenarioDepositAmount ?? undefined}
                 />
               }
             />
@@ -271,6 +324,28 @@ function ImporterDashboard() {
                 />
               }
             />
+            <ActionCard
+              title="Yield projection calculator"
+              description="Project future yield from your posted collateral using APY, days, and simple or daily-compounding mode."
+              action={
+                <YieldCalculator
+                  currentCollateralStroops={onc.collateralBalance}
+                  currentApyPercent={5}
+                />
+              }
+            />
+          </div>
+        )}
+
+        {!onc.isClawbacked && (
+          <div className="mt-4 rounded-lg border border-border bg-card p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold">What if tariffs increase?</h2>
+                <p className="mt-1 text-xs text-muted">Estimate required collateral at 5% increments before submitting anything.</p>
+              </div>
+              <button type="button" onClick={() => setShowScenarioModeler(true)} className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-background">Open scenario modeler</button>
+            </div>
           </div>
         )}
 
@@ -355,16 +430,34 @@ function ImporterDashboard() {
           </div>
         )}
 
-        <ErrorBanner error={error} className="mt-4" />
+        <ErrorBanner error={error} className="print:hidden mt-4" />
 
-        <div id="kyc" className="mt-8">
+        <div id="kyc" className="print:hidden mt-8">
           <KycUploadDropzone importerId={importer.id} />
         </div>
 
-        <div className="mt-8">
+        <div id="documents" className="print:hidden mt-8">
+          <DocumentUpload importerId={importer.id} />
+        </div>
+
+        <div className="print:hidden mt-8">
           <ComplianceExpirationCalendar importerId={importer.id} />
         </div>
       </main>
+      <StellarTxWidget hash={selectedTx} onClose={() => setSelectedTx(null)} />
+
+      {showScenarioModeler ? (
+        <ScenarioModeler
+          currentRequiredStroops={onc.requiredCollateral}
+          currentCollateralStroops={onc.collateralBalance}
+          onClose={() => setShowScenarioModeler(false)}
+          onDepositShortfall={(amount) => {
+            setScenarioDepositAmount(amount);
+            setShowScenarioModeler(false);
+            document.getElementById('deposit')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+        />
+      ) : null}
 
       {/* #1035: a fixed, non-modal corner card — never overlaps deposit/withdraw
           controls in the page flow above, and stays hidden entirely while an
@@ -389,6 +482,7 @@ const Stat = memo(function Stat({
   hint,
   accent,
   converted,
+  loading = false,
 }: {
   label: string;
   value: string;
@@ -396,15 +490,16 @@ const Stat = memo(function Stat({
   accent?: 'success' | 'danger';
   /** Issue #1037 — approximate display-currency equivalent shown alongside the base-token value. */
   converted?: string;
+  loading?: boolean;
 }) {
   const color =
     accent === 'success' ? 'text-success' : accent === 'danger' ? 'text-danger' : 'text-foreground';
   return (
     <div className="rounded-lg border border-border bg-card p-4">
       <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
-      <p className={`mt-1 text-xl font-semibold ${color}`}>{value}</p>
-      {converted ? <p className="mt-0.5 text-xs text-muted">≈ {converted}</p> : null}
-      {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
+      {loading ? <Skeleton height="1.75rem" className="mt-1 rounded" /> : <p className={`mt-1 text-xl font-semibold ${color}`}>{value}</p>}
+      {loading ? <Skeleton width="6rem" height="0.75rem" className="mt-2 rounded" /> : converted ? <p className="mt-0.5 text-xs text-muted">≈ {converted}</p> : null}
+      {loading ? null : hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
     </div>
   );
 });
@@ -790,10 +885,12 @@ function EventLog({
   importerId,
   events,
   setEvents,
+  onSelectTx,
 }: {
   importerId: string;
   events: ContractEvent[];
   setEvents: React.Dispatch<React.SetStateAction<ContractEvent[]>>;
+  onSelectTx: (hash: string) => void;
 }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(true);
@@ -840,7 +937,7 @@ function EventLog({
 
   return (
     <>
-      {!started && !loading && events.length === 0 && !error ? (
+      {!printMode && !started && !loading && events.length === 0 && !error ? (
         <div className="mt-3 flex items-center gap-3 flex-wrap">
           <p className="text-sm text-muted">Scroll to load event history…</p>
           <button
@@ -854,18 +951,24 @@ function EventLog({
             Load event history
           </button>
         </div>
-      ) : events.length === 0 && !loading && !error ? (
+      ) : !printMode && events.length === 0 && !loading && !error ? (
         <p className="mt-3 text-sm text-muted">No events yet.</p>
       ) : (
         <ul className="mt-3 divide-y divide-border rounded-lg border border-border bg-card overflow-hidden">
           {events.map((e) => (
-            <EventLogRow key={e.id} event={e} />
+            <EventLogRow key={e.id} event={e} onSelectTx={onSelectTx} />
           ))}
         </ul>
       )}
 
       {loading ? (
-        <p className="mt-3 text-sm text-muted">Loading events…</p>
+        <ul className="mt-3 space-y-2" aria-label="Loading events">
+          {Array.from({ length: 5 }, (_, index) => (
+            <li key={index} className="rounded-md border border-border bg-card p-3">
+              <Skeleton height="2.5rem" className="rounded" />
+            </li>
+          ))}
+        </ul>
       ) : error ? (
         <div className="mt-3 rounded-md border border-danger/30 bg-danger/5 p-3 text-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -903,24 +1006,19 @@ function EventLog({
  * dashboard re-renders (busy state, error banner, form inputs) don't
  * re-render the full event list — only rows whose own event data changed.
  */
-const EventLogRow = memo(function EventLogRow({ event }: { event: ContractEvent }) {
+const EventLogRow = memo(function EventLogRow({ event, onSelectTx }: { event: ContractEvent; onSelectTx: (hash: string) => void }) {
   const amountLabel = useMemo(() => getEventAmountLabel(event), [event]);
   return (
-    <li className="px-4 py-3 flex items-center justify-between gap-4">
+    <li className="print-break-avoid px-4 py-3 flex items-center justify-between gap-4">
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium">{event.kind}</p>
         <p className="text-xs text-muted">{new Date(event.createdAt).toLocaleString()}</p>
       </div>
       <span className="text-sm font-mono">{amountLabel}</span>
       {event.txUrl ? (
-        <a
-          href={event.txUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-xs text-accent hover:underline font-mono"
-        >
+        <button type="button" onClick={() => onSelectTx(event.txHash)} className="text-xs text-accent hover:underline font-mono">
           {event.txHash.slice(0, 8)}…
-        </a>
+        </button>
       ) : null}
     </li>
   );
@@ -960,6 +1058,7 @@ function TariffForm({
 }) {
   const [duty, setDuty] = useState('5000000');
   const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
 
   // Mirror of the server-side / documented formula: required = annual_duty × 10% × 50%,
   // scaled to stroops (1 XLM = 1e7). Recomputed live as the duty input changes so the
@@ -984,8 +1083,11 @@ function TariffForm({
         filename: 'manual-entry.csv',
       });
       await onDone();
+      toast.success('Tariff exposure updated');
     } catch (e) {
-      setError(formatApiError(e));
+      const fe = formatApiError(e);
+      setError(fe);
+      toast.error('Tariff update failed', fe.userMessage);
     } finally {
       setBusy(false);
     }
@@ -1062,6 +1164,9 @@ function WithdrawCard({
   const maxXlm = stroopsToXlm(maxStroops);
   const [xlm, setXlm] = useState(maxXlm);
   const [busy, setBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const { toast } = useToast();
   const atMax = xlm === maxXlm;
   async function go() {
     setBusy(true);
@@ -1071,8 +1176,13 @@ function WithdrawCard({
         amountStroops: BigInt(Math.round(Number(xlm) * 1e7)).toString(),
       });
       await onDone();
+      toast.success('Withdrawal submitted');
     } catch (e) {
       setError(formatApiError(e));
+      const fe = formatApiError(e);
+      setError(fe);
+      toast.error('Withdrawal failed', fe.userMessage);
+      throw e;
     } finally {
       setBusy(false);
     }
@@ -1100,13 +1210,14 @@ function WithdrawCard({
           Max
         </button>
         <button
-          onClick={go}
+          onClick={() => { if (atMax) { setModalError(null); setConfirmOpen(true); } else void go(); }}
           disabled={busy}
           className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-card disabled:opacity-50"
         >
-          {busy ? '…' : 'Withdraw excess'}
+          {busy ? '…' : atMax ? 'Withdraw all excess' : 'Withdraw excess'}
         </button>
       </div>
+      {confirmOpen ? <ConfirmationModal title="Confirm Full Withdrawal" description={`This removes all excess collateral from ${maxXlm} XLM and cannot be undone.`} confirmLabel="Withdraw all" confirmVariant="danger" error={modalError} onCancel={() => { setConfirmOpen(false); setModalError(null); }} onConfirm={async () => { setModalError(null); try { await go(); setConfirmOpen(false); } catch (e) { setModalError(formatApiError(e).userMessage); } }} /> : null}
     </div>
   );
 }
@@ -1127,6 +1238,7 @@ function RegisterImporter({
     annualDutyEstimate?: string;
   }>({});
   const [busy, setBusy] = useState(false);
+  const { toast } = useToast();
 
   function validate(): boolean {
     const errs: { legalName?: string; ein?: string; annualDutyEstimate?: string } = {};
@@ -1166,8 +1278,11 @@ function RegisterImporter({
         initialRequiredCollateral: stroops.toString(),
       });
       await onCreated();
+      toast.success('Importer registered');
     } catch (e) {
-      setError(formatApiError(e));
+      const fe = formatApiError(e);
+      setError(fe);
+      toast.error('Registration failed', fe.userMessage);
     } finally {
       setBusy(false);
     }

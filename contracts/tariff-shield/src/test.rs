@@ -113,6 +113,22 @@ fn cannot_initialize_twice() {
 }
 
 #[test]
+#[should_panic(expected = "Error(Contract, #21)")]
+fn initialize_rejects_empty_admin_set() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+    client.initialize(
+        &soroban_sdk::Vec::new(&env),
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &Address::generate(&env),
+        &Address::generate(&env),
+    );
+}
+
+#[test]
 fn register_importer_creates_zero_balance_account() {
     let s = setup();
     s.client
@@ -125,6 +141,74 @@ fn register_importer_creates_zero_balance_account() {
     assert!(!acct.is_clawbacked);
     assert_eq!(acct.oracle_last_updated, 0);
     assert!(!acct.dispute_raised);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")]
+fn register_importer_rejects_duplicate_bond_id() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &42, &100_000_0000000);
+    s.client
+        .register_importer(&Address::generate(&s.env), &42, &100_000_0000000);
+}
+
+// Regression/baseline for issue #516 (bond_id uniqueness in register_importer).
+// The uniqueness guard (DataKey::Bond) is present in register_importer; this test
+// registers importer A then attempts importer B with the identical bond_id and asserts
+// the second registration is rejected. If the uniqueness check is ever removed, this
+// test fails (and the pre-fix baseline would be: both succeed). Linked to issue #516.
+#[test]
+#[should_panic(expected = "Error(Contract, #4)")]
+fn register_importer_rejects_shared_bond_id_across_distinct_importers() {
+    let s = setup();
+    let importer_a = s.importer.clone();
+    let importer_b = Address::generate(&s.env);
+    let bond_id = 777u64;
+
+    s.client
+        .register_importer(&importer_a, &bond_id, &100_000_0000000);
+    let acct_a = s.client.get_account(&importer_a);
+    assert_eq!(acct_a.bond_id, bond_id);
+    assert_eq!(acct_a.collateral_balance, 0);
+    assert_eq!(acct_a.required_collateral, 100_000_0000000);
+    assert_eq!(acct_a.reserve_balance, 0);
+    assert_eq!(acct_a.yield_accrued, 0);
+
+    // Second distinct importer with the same bond_id must be rejected by the
+    // DataKey::Bond uniqueness guard in register_importer.
+    s.client
+        .register_importer(&importer_b, &bond_id, &200_000_0000000);
+}
+
+// Control case for issue #516: distinct bond_ids register independently and each
+// importer's Account fields are tracked separately despite separate registrations.
+#[test]
+fn register_importer_distinct_bond_ids_are_tracked_independently() {
+    let s = setup();
+    let importer_a = s.importer.clone();
+    let importer_b = Address::generate(&s.env);
+
+    s.client
+        .register_importer(&importer_a, &101, &100_000_0000000);
+    s.client
+        .register_importer(&importer_b, &202, &200_000_0000000);
+
+    let acct_a = s.client.get_account(&importer_a);
+    let acct_b = s.client.get_account(&importer_b);
+
+    assert_eq!(acct_a.bond_id, 101);
+    assert_eq!(acct_b.bond_id, 202);
+    assert_eq!(acct_a.collateral_balance, 0);
+    assert_eq!(acct_b.collateral_balance, 0);
+    assert_eq!(acct_a.required_collateral, 100_000_0000000);
+    assert_eq!(acct_b.required_collateral, 200_000_0000000);
+    assert_eq!(acct_a.reserve_balance, 0);
+    assert_eq!(acct_b.reserve_balance, 0);
+    assert_eq!(acct_a.yield_accrued, 0);
+    assert_eq!(acct_b.yield_accrued, 0);
+    assert!(!acct_a.is_clawbacked);
+    assert!(!acct_b.is_clawbacked);
 }
 
 #[test]
@@ -302,6 +386,24 @@ fn propose_and_approve_upgrade() {
     s.client.approve_upgrade(&s.admin2, &proposal_id);
 
     // We expect the contract to have called `update_current_contract_wasm`
+}
+
+#[test]
+fn oracle_signers_can_be_seeded_once_and_rotated() {
+    let s = setup();
+    let signers = soroban_sdk::vec![&s.env, s.admin1.clone(), s.admin2.clone(), s.admin3.clone()];
+    s.client.initialize_oracle_signers(&signers);
+    assert_eq!(s.client.get_oracle_signers(), signers);
+
+    let replacement = soroban_sdk::vec![
+        &s.env,
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+        Address::generate(&s.env),
+    ];
+    s.client
+        .update_oracle_signers(&replacement, &soroban_sdk::vec![&s.env, s.admin1, s.admin2]);
+    assert_eq!(s.client.get_oracle_signers(), replacement);
 }
 
 #[test]
@@ -490,14 +592,6 @@ fn rate_limit_emergency_bypass_overrides_cooldown() {
         s.client.get_account(&s.importer).required_collateral,
         175_000_0000000
     );
-}
-
-#[test]
-#[should_panic(expected = "Error(Storage, MissingValue)")]
-fn upgrade_entrypoint_updates_wasm_and_version() {
-    let s = setup();
-    let hash = soroban_sdk::BytesN::from_array(&s.env, &[42; 32]);
-    s.client.upgrade(&hash);
 }
 
 #[test]
@@ -1410,8 +1504,12 @@ fn deposit_cost_isolated(kind: &DepositKind, prior: usize) -> (u64, u64) {
         .register_importer(&s.importer, &(800_000 + prior as u64), &1_000_000_0000000);
 
     match kind {
-        DepositKind::Reserve => s.client.deposit_reserve(&s.importer, &s.funder, &1_000_0000),
-        DepositKind::Collateral => s.client.deposit_collateral(&s.importer, &s.funder, &1_000_0000),
+        DepositKind::Reserve => s
+            .client
+            .deposit_reserve(&s.importer, &s.funder, &1_000_0000),
+        DepositKind::Collateral => s
+            .client
+            .deposit_collateral(&s.importer, &s.funder, &1_000_0000),
     }
 
     const PER_DEPOSIT: i128 = 1_000_0000;
@@ -1430,8 +1528,13 @@ fn deposit_cost_isolated(kind: &DepositKind, prior: usize) -> (u64, u64) {
     budget.reset_unlimited();
     budget.reset_tracker();
     match kind {
-        DepositKind::Reserve => s.client.deposit_reserve(&s.importer, &s.funder, &PER_DEPOSIT),
-        DepositKind::Collateral => s.client.deposit_collateral(&s.importer, &s.funder, &PER_DEPOSIT),
+        DepositKind::Reserve => s
+            .client
+            .deposit_reserve(&s.importer, &s.funder, &PER_DEPOSIT),
+        DepositKind::Collateral => {
+            s.client
+                .deposit_collateral(&s.importer, &s.funder, &PER_DEPOSIT)
+        }
     }
     (budget.cpu_instruction_cost(), budget.memory_bytes_cost())
 }

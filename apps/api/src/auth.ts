@@ -58,6 +58,11 @@ export const ROLE_PERMISSIONS = {
     'DELETE /branding',
   ],
   admin: ['ALL — reserved for platform operator via direct DB or Stellar keypair operations'],
+  // #559 — platform operator role. Provisioned out-of-band (never via the public
+  // /auth/signup endpoint). Its only route permission today is reviewing surety
+  // license verifications; being a distinct value from surety_admin is what stops
+  // a surety_admin or importer from self-approving or tampering with a competitor.
+  platform_admin: ['PUT /surety-license/:id/review'],
   // #988 — importer-scoped only, and only for importers with an active
   // (non-revoked) broker_importer_grants row for this broker. No access to
   // any surety_admin-only route.
@@ -70,10 +75,14 @@ export const ROLE_PERMISSIONS = {
 } as const;
 
 // Concurrent session limits per role (SOC 2 CC6.1)
-export const MAX_SESSIONS: Record<'importer' | 'surety_admin' | 'broker', number> = {
+export const MAX_SESSIONS: Record<
+  'importer' | 'surety_admin' | 'broker' | 'platform_admin',
+  number
+> = {
   importer: 5,
   surety_admin: 3,
   broker: 5,
+  platform_admin: 3,
 };
 
 export interface AuthPayload {
@@ -84,7 +93,10 @@ export interface AuthPayload {
   // users' importer accounts via broker_importer_grants (see routes/broker.ts).
   // It deliberately never gets requireRole('surety_admin') anywhere, which is
   // what keeps it excluded from destructive admin-only actions.
-  role: 'importer' | 'surety_admin' | 'broker';
+  // #559 — 'platform_admin' is the platform-operator role. It is the only role
+  // allowed to review surety license verifications (see routes/surety-license.ts)
+  // and is never obtainable through public signup.
+  role: 'importer' | 'surety_admin' | 'broker' | 'platform_admin';
   sessionId?: string;
   apiKeyId?: string;
   importerId?: string;
@@ -193,13 +205,17 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
   }
 
   // Session-based JWT authentication
-  if (!authHeader?.startsWith('Bearer ')) {
+  let bearer = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  if (!bearer && typeof req.query.token === 'string' && req.query.token) {
+    bearer = req.query.token;
+  }
+  if (!bearer) {
     res.status(401).json({ error: 'missing bearer token' });
     return;
   }
   let payload: AuthPayload;
   try {
-    payload = jwt.verify(authHeader.slice(7), env.JWT_SECRET) as AuthPayload;
+    payload = jwt.verify(bearer, env.JWT_SECRET) as AuthPayload;
   } catch {
     res.status(401).json({ error: 'invalid token' });
     return;
