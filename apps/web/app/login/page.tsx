@@ -31,31 +31,35 @@ export default function Login() {
   return (
     <>
       <Nav />
-      <main className="max-w-md mx-auto px-6 py-16">
+      <main id="main-content" className="max-w-md mx-auto px-6 py-16">
         <h1 className="text-2xl font-semibold tracking-tight">Log in</h1>
         <form onSubmit={onSubmit} className="mt-8 space-y-4">
-          <label className="block">
-            <span className="block text-sm font-medium">Email</span>
+          <div className="block">
+            <label htmlFor="login-email" className="block text-sm font-medium">Email</label>
             <input
+              id="login-email"
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               required
+              aria-describedby={error ? 'login-error' : undefined}
               className="mt-1 block w-full rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-accent focus:outline-none"
             />
-          </label>
-          <label className="block">
-            <span className="block text-sm font-medium">Password</span>
+          </div>
+          <div className="block">
+            <label htmlFor="login-password" className="block text-sm font-medium">Password</label>
             <input
+              id="login-password"
               type="password"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               required
+              aria-describedby={error ? 'login-error' : undefined}
               className="mt-1 block w-full rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-accent focus:outline-none"
             />
-          </label>
+          </div>
           {error ? (
-            <p className="rounded border border-danger bg-danger/10 px-3 py-2 text-sm text-danger">
+            <p id="login-error" role="alert" className="rounded border border-danger bg-danger/10 px-3 py-2 text-sm text-danger">
               {error}
             </p>
           ) : null}

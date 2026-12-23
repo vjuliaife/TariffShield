@@ -35,6 +35,10 @@ export function clearSession(): void {
   window.localStorage.removeItem(USER_KEY);
 }
 
+export function logout(): void {
+  clearSession();
+}
+
 export function isAuthenticated(): boolean {
   return getToken() !== null;
 }

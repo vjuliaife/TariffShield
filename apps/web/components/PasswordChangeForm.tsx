@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
-import { clearSession } from '@/lib/auth';
+import { logout } from '@/lib/auth';
 import { formatApiError } from '@/lib/error-formatter';
 import { useToast } from '@/components/ToastProvider';
 
@@ -59,7 +59,7 @@ export function PasswordChangeForm() {
       setErrors({});
       toast.success('Password updated', 'You will be signed out to re-authenticate.');
       window.setTimeout(() => {
-        clearSession();
+        logout();
         window.location.assign('/login');
       }, 3000);
     } catch (err) {
@@ -151,15 +151,20 @@ function Field({
   toggle: () => void;
   shown: boolean;
 }) {
+  const id = `password-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const errorId = `${id}-error`;
   return (
-    <label className="block">
-      <span className="block text-sm font-medium text-[var(--foreground)]">{label}</span>
+    <div className="block">
+      <label htmlFor={id} className="block text-sm font-medium text-[var(--foreground)]">{label}</label>
       <div className="mt-1 flex rounded-md border border-[var(--border)] bg-[var(--card)] focus-within:border-[var(--accent)]">
         <input
+          id={id}
           type={type}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           autoComplete={autoComplete}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           className="min-w-0 flex-1 rounded-l-md bg-transparent px-3 py-2 text-sm text-[var(--foreground)] outline-none"
         />
         <button
@@ -172,7 +177,7 @@ function Field({
           {shown ? 'Hide' : 'Show'}
         </button>
       </div>
-      {error ? <span className="mt-1 block text-xs text-[var(--danger)]">{error}</span> : null}
-    </label>
+      {error ? <span id={errorId} className="mt-1 block text-xs text-[var(--danger)]">{error}</span> : null}
+    </div>
   );
 }

@@ -100,7 +100,7 @@ export default function SuretyImporterDetail() {
     return (
       <>
         <Nav />
-        <main className="max-w-4xl mx-auto px-6 py-10">
+        <main id="main-content" className="max-w-4xl mx-auto px-6 py-10">
           <p className="text-muted">Loading…</p>
         </main>
       </>
