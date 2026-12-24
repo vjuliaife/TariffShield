@@ -5,7 +5,7 @@ export default function Home() {
   return (
     <>
       <Nav />
-      <main className="max-w-6xl mx-auto px-6 py-16">
+      <main id="main-content" className="max-w-6xl mx-auto px-6 py-16">
         <section className="max-w-3xl">
           <p className="text-sm font-medium text-accent uppercase tracking-wide">
             Customs bond collateral · Soroban smart contracts · Stellar testnet

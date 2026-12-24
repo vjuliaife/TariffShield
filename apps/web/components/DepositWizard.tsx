@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { formatApiError, type FormattedError } from '@/lib/error-formatter';
 import { buildDepositRequest } from '@/lib/deposit-request';
@@ -15,19 +15,25 @@ export function DepositWizard({
   onDone,
   onCancel,
   setError,
+  initialXlm,
 }: {
   importerId: string;
   bucket: 'collateral' | 'reserve';
   onDone: () => Promise<void>;
   onCancel?: () => void;
   setError: (e: FormattedError | string | null) => void;
+  initialXlm?: string;
 }) {
   const [step, setStep] = useState<Step>('amount');
-  const [xlm, setXlm] = useState('50');
+  const [xlm, setXlm] = useState(initialXlm ?? '50');
   const [txHash, setTxHash] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const tour = useDepositWizardTour();
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (initialXlm) setXlm(initialXlm);
+  }, [initialXlm]);
 
   function resetWizard() {
     setStep('amount');
