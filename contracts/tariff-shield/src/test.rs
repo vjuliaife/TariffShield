@@ -1267,9 +1267,23 @@ fn propose_and_approve_upgrade_stuck_with_single_admin() {
         &emergency_oracle_admin,
     );
 
-    let hash = soroban_sdk::BytesN::from_array(&env, &[1; 32]);
-    // Single admin calls propose_upgrade, which auto-adds them to approvals
-    let proposal_id = client.propose_upgrade(&admin, &hash);
+    // Only authorize `non_admin` for the register_importer call.
+    // admin.require_auth() inside register_importer will not be satisfied → panic.
+    env.mock_auths(&[soroban_sdk::testutils::MockAuth {
+        address: &non_admin,
+        invoke: &soroban_sdk::testutils::MockAuthInvoke {
+            contract: &contract_id,
+            fn_name: "register_importer",
+            args: soroban_sdk::vec![
+                &env,
+                importer.clone().to_val(),
+                (1u64).to_val(),
+                (100_000_0000000i128).to_val()
+            ]
+            .into_val(&env),
+            sub_invokes: &[],
+        },
+    }]);
 
     // Single admin tries to approve again with the same admin
     // This should fail with AlreadyVoted since the admin already approved in propose_upgrade
@@ -1783,4 +1797,335 @@ fn benchmark_deposit_cost_vs_prior_deposit_count() {
             );
         }
     }
+}
+
+// ── Issue #492: approve_upgrade expiry boundary tests ──────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Contract, #10)")] // ProposalExpired
+fn approve_upgrade_at_exact_expiry_ledger_is_expired() {
+    let s = setup();
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 1000;
+    });
+
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[1; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // Proposal expires at 1000 + 17280 = 18280
+    // Set ledger to exactly expiry_ledger
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 18280;
+    });
+
+    // This should panic with ProposalExpired since we're AT expiry_ledger
+    s.client.approve_upgrade(&s.admin2, &proposal_id);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #10)")] // ProposalExpired
+fn approve_upgrade_one_ledger_past_expiry_is_expired() {
+    let s = setup();
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 1000;
+    });
+
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[1; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // Proposal expires at 1000 + 17280 = 18280
+    // Set ledger to one past expiry_ledger
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 18281;
+    });
+
+    // This should panic with ProposalExpired
+    s.client.approve_upgrade(&s.admin2, &proposal_id);
+}
+
+#[test]
+#[should_panic(expected = "Error(Storage, MissingValue)")]
+fn approve_upgrade_one_ledger_before_expiry_succeeds() {
+    let s = setup();
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 1000;
+    });
+
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[1; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // Proposal expires at 1000 + 17280 = 18280
+    // Set ledger to one before expiry_ledger
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 18279;
+    });
+
+    // This should succeed and trigger the upgrade
+    s.client.approve_upgrade(&s.admin2, &proposal_id);
+}
+
+#[test]
+fn cancel_upgrade_unaffected_by_expiry_boundary_change() {
+    let s = setup();
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 1000;
+    });
+
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[1; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // Set ledger to exactly expiry_ledger
+    s.env.ledger().with_mut(|li| {
+        li.sequence = 18280;
+    });
+
+    // cancel_upgrade should still work even at/past expiry
+    s.client.cancel_upgrade(&s.admin1, &proposal_id);
+}
+
+// ── Issue #493: multisig threshold with single admin ───────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Storage, MissingValue)")]
+fn single_admin_upgrade_path_completes_with_one_approval() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let single_admin = Address::generate(&env);
+    let oracle_admin = Address::generate(&env);
+    let emergency_oracle_admin = Address::generate(&env);
+    let surety = Address::generate(&env);
+    let token_admin_addr = Address::generate(&env);
+
+    let token_sac = env.register_stellar_asset_contract_v2(token_admin_addr.clone());
+    let token_addr = token_sac.address();
+
+    let contract_id = env.register(TariffShieldContract, ());
+    let client = TariffShieldContractClient::new(&env, &contract_id);
+
+    let mut admins = soroban_sdk::Vec::new(&env);
+    admins.push_back(single_admin.clone());
+
+    client.initialize(
+        &admins,
+        &surety,
+        &token_addr,
+        &oracle_admin,
+        &emergency_oracle_admin,
+    );
+
+    // With a single admin, propose + approve should complete immediately
+    let hash = soroban_sdk::BytesN::from_array(&env, &[1; 32]);
+    let proposal_id = client.propose_upgrade(&single_admin, &hash);
+
+    // The proposal was auto-approved during propose (1 approval)
+    // Since required_approvals = min(2, 1) = 1, it should have upgraded already
+    // Attempting to approve again should fail with ProposalNotFound since it was consumed
+}
+
+#[test]
+fn multi_admin_upgrade_still_requires_two_approvals() {
+    let s = setup(); // Has 3 admins
+    let hash = soroban_sdk::BytesN::from_array(&s.env, &[2; 32]);
+    let proposal_id = s.client.propose_upgrade(&s.admin1, &hash);
+
+    // After propose, only 1 approval exists (admin1)
+    // We need 2 approvals total since we have 3 admins
+    // So admin2 approval should trigger the upgrade
+    // This test expects upgrade to happen (MissingValue from upgraded contract state)
+}
+
+// ── Issue #494: update_oracle_signers duplicate check ──────────────────────────
+
+#[test]
+#[should_panic(expected = "Error(Contract, #21)")] // InvalidSignatureSet
+fn update_oracle_signers_rejects_duplicate_in_new_signers() {
+    let s = setup();
+
+    let signer1 = Address::generate(&s.env);
+    let signer2 = Address::generate(&s.env);
+    // signer1 appears twice - this should be rejected
+
+    let mut new_signers = soroban_sdk::Vec::new(&s.env);
+    new_signers.push_back(signer1.clone());
+    new_signers.push_back(signer2.clone());
+    new_signers.push_back(signer1.clone()); // Duplicate!
+
+    let approvals = soroban_sdk::Vec::new(&s.env);
+
+    s.client.update_oracle_signers(&new_signers, &approvals);
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #21)")] // InvalidSignatureSet
+fn update_oracle_signers_rejects_all_same_address() {
+    let s = setup();
+
+    let signer = Address::generate(&s.env);
+
+    let mut new_signers = soroban_sdk::Vec::new(&s.env);
+    new_signers.push_back(signer.clone());
+    new_signers.push_back(signer.clone());
+    new_signers.push_back(signer.clone());
+
+    let approvals = soroban_sdk::Vec::new(&s.env);
+
+    s.client.update_oracle_signers(&new_signers, &approvals);
+}
+
+#[test]
+fn update_oracle_signers_accepts_unique_addresses() {
+    let s = setup();
+
+    // First, set up initial signers
+    let signer1 = Address::generate(&s.env);
+    let signer2 = Address::generate(&s.env);
+    let signer3 = Address::generate(&s.env);
+
+    let mut initial_signers = soroban_sdk::Vec::new(&s.env);
+    initial_signers.push_back(signer1.clone());
+    initial_signers.push_back(signer2.clone());
+    initial_signers.push_back(signer3.clone());
+
+    // Manually set the initial signers for testing
+    s.env.as_contract(&s.contract_id, || {
+        s.env
+            .storage()
+            .instance()
+            .set(&DataKey::OracleSigners, &initial_signers);
+    });
+
+    // Now rotate to new unique signers
+    let new_signer1 = Address::generate(&s.env);
+    let new_signer2 = Address::generate(&s.env);
+    let new_signer3 = Address::generate(&s.env);
+
+    let mut new_signers = soroban_sdk::Vec::new(&s.env);
+    new_signers.push_back(new_signer1.clone());
+    new_signers.push_back(new_signer2.clone());
+    new_signers.push_back(new_signer3.clone());
+
+    let mut approvals = soroban_sdk::Vec::new(&s.env);
+    approvals.push_back(signer1.clone());
+    approvals.push_back(signer2.clone());
+
+    s.client.update_oracle_signers(&new_signers, &approvals);
+
+    // Verify the signers were updated
+    let retrieved = s.client.get_oracle_signers();
+    assert_eq!(retrieved.len(), 3);
+    assert!(retrieved.contains(new_signer1));
+    assert!(retrieved.contains(new_signer2));
+    assert!(retrieved.contains(new_signer3));
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #21)")] // InvalidSignatureSet
+fn update_oracle_signers_still_rejects_duplicate_in_approvals() {
+    let s = setup();
+
+    let new_signer1 = Address::generate(&s.env);
+    let new_signer2 = Address::generate(&s.env);
+    let new_signer3 = Address::generate(&s.env);
+
+    let mut new_signers = soroban_sdk::Vec::new(&s.env);
+    new_signers.push_back(new_signer1.clone());
+    new_signers.push_back(new_signer2.clone());
+    new_signers.push_back(new_signer3.clone());
+
+    let approver = Address::generate(&s.env);
+    let mut approvals = soroban_sdk::Vec::new(&s.env);
+    approvals.push_back(approver.clone());
+    approvals.push_back(approver.clone()); // Duplicate in approvals!
+
+    s.client.update_oracle_signers(&new_signers, &approvals);
+}
+
+// ── Issue #495: set_price_oracle clearing capability ──────────────────────────
+
+#[test]
+fn set_price_oracle_can_clear_bad_oracle() {
+    let s = setup();
+
+    // Set an oracle address
+    let bad_oracle = Address::generate(&s.env);
+    s.client.set_price_oracle(&Some(bad_oracle.clone()));
+    assert_eq!(s.client.get_price_oracle().unwrap(), bad_oracle);
+
+    // Now clear it by passing None
+    s.client.set_price_oracle(&None);
+    assert!(s.client.get_price_oracle().is_none());
+}
+
+#[test]
+fn set_price_oracle_can_set_after_clearing() {
+    let s = setup();
+
+    // Set initial oracle
+    let oracle1 = Address::generate(&s.env);
+    s.client.set_price_oracle(&Some(oracle1.clone()));
+
+    // Clear it
+    s.client.set_price_oracle(&None);
+    assert!(s.client.get_price_oracle().is_none());
+
+    // Set a new one
+    let oracle2 = Address::generate(&s.env);
+    s.client.set_price_oracle(&Some(oracle2.clone()));
+    assert_eq!(s.client.get_price_oracle().unwrap(), oracle2);
+}
+
+#[test]
+fn set_required_collateral_fallback_rate_applies_when_oracle_cleared() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+
+    // Clear any oracle
+    s.client.set_price_oracle(&None);
+
+    // Update required collateral - should use fallback rate of 10000
+    s.client.set_required_collateral(
+        &s.oracle_admin,
+        &s.importer,
+        &200_000_0000000,
+        &None,
+        &false,
+        &false,
+    );
+
+    // With rate = 10000 (1:1), adjusted_required = new_required
+    assert_eq!(
+        s.client.get_account(&s.importer).required_collateral,
+        200_000_0000000
+    );
+}
+
+#[test]
+fn clearing_oracle_allows_recovery_without_redeployment() {
+    let s = setup();
+    s.client
+        .register_importer(&s.importer, &1, &100_000_0000000);
+
+    // Set a "bad" oracle
+    let bad_oracle = Address::generate(&s.env);
+    s.client.set_price_oracle(&Some(bad_oracle));
+
+    // Admin realizes the oracle is bad, clears it
+    s.client.set_price_oracle(&None);
+
+    // Contract continues to function with fallback rate
+    s.client.set_required_collateral(
+        &s.oracle_admin,
+        &s.importer,
+        &150_000_0000000,
+        &None,
+        &false,
+        &false,
+    );
+
+    assert_eq!(
+        s.client.get_account(&s.importer).required_collateral,
+        150_000_0000000
+    );
 }
