@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { CommandPalette } from '@/components/CommandPalette';
 import { ToastProvider } from '@/components/ToastProvider';
 
 export const metadata: Metadata = {
@@ -14,7 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeBootScript }} /></head>
-      <body><ToastProvider>{children}</ToastProvider></body>
+      <body><ToastProvider>{children}</ToastProvider><CommandPalette /></body>
     </html>
   );
 }

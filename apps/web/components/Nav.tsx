@@ -106,6 +106,7 @@ export function Nav() {
 
   return (
     <>
+      <a href="#main-content" className="skip-link">Skip to main content</a>
       <nav className="border-b border-[var(--border)] bg-[var(--card)]">
         <div className="max-w-6xl mx-auto flex items-center justify-between px-6 py-4">
           <div className="flex items-center gap-3">

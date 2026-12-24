@@ -161,7 +161,7 @@ export default function SettingsPage() {
   return (
     <>
       <Nav />
-      <main className="mx-auto max-w-5xl px-6 py-10">
+      <main id="main-content" className="mx-auto max-w-5xl px-6 py-10">
         <div className="mb-6">
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--foreground)]">Settings</h1>
           <p className="mt-1 text-sm text-[var(--muted)]">Manage your profile, security, and notification preferences.</p>
